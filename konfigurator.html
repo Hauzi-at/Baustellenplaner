@@ -2591,16 +2591,16 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
                                         React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                             React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                                 React.createElement(Pencil, { size: 14 })),
-                                            i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
+                                            istChef && i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
                                                 React.createElement(textOffen ? ChevronUp : ChevronDown, { size: 14 }))),
-                                            i.positionstext && (React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Positionstext kopieren" },
+                                            istChef && i.positionstext && (React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Positionstext kopieren" },
                                                 React.createElement(Copy, { size: 14 }))),
                                             React.createElement("button", { onClick: () => removeFromList(i.id), className: "text-[#8A8F98] hover:text-[#C0392B]" },
                                                 React.createElement(Trash2, { size: 14 })))),
-                                    textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
+                                    istChef && textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
                                         React.createElement("td", { colSpan: kostenSichtbar ? 10 : 9, className: "px-3 py-3" },
                                             React.createElement("div", { className: "flex items-start justify-between gap-3" },
-                                                React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, i.positionstext),
+                                                React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, se13fName(i.positionstext)),
                                                 React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1B1F24] text-white text-[12px] font-medium hover:bg-[#333] transition-colors" }, "Kopieren"))))));
                                 })))),
                         React.createElement(RabattSummen, { calc, rab, aendere: rabAendern, ek: kostenSichtbar ? gesamtEk : null }),
@@ -2900,6 +2900,7 @@ function druckeKundenauftrag(kunde, kundeAdresse, positionen, gesamtEk, gesamtBr
 // Ältere Drehtür-Positionen haben im gespeicherten Positionstext noch kein Maß für Teilsprosse/Trittschutzblech/Griffleiste –
 // beim Drucken der Produktionsliste werden sie aus der Flügelbreite ergänzt (DT 3-seitig und DT 4-seitig).
 function ergaenzeDrehtuerText(p, text) {
+    text = se13fName(text);
     if (p.produktKey !== "drehtuer_liste_v1") return text;
     const c = p.item.config || {};
     const o = DREHTUER_AUSFUEHRUNG.find((a) => a.id === c.ausfuehrungTyp);
@@ -3000,6 +3001,8 @@ function etikettenMasseFuer(produktKey, item) {
 // Zusatzangaben fürs Etikett je Produkt: Ausführung, Farbe, Gewebe und eine Liste kurzer Zusatzzeilen
 // (Bürsten, Griffleiste, Laufschiene, Anschlag, Hakenversatz ...). Alles stammt aus dem gespeicherten
 // Positions-Objekt, es wird nichts neu berechnet.
+// ESF heißt jetzt SE13F — ältere gespeicherte Positionen tragen noch den alten Namen im Text.
+function se13fName(t) { return String(t == null ? "" : t).replace(/\bESF\b/g, "SE13F"); }
 function etikettenDetailFuer(produktKey, item) {
     const c = item.config || {};
     const zusatz = [];
@@ -3007,7 +3010,7 @@ function etikettenDetailFuer(produktKey, item) {
     const kurz = (t) => String(t || "").split(" — ")[0];
     switch (produktKey) {
         case "spannrahmen_liste_v1":
-            ausfuehrung = kurz(item.profilLabel);
+            ausfuehrung = kurz(se13fName(item.profilLabel));
             (c.buersten || []).forEach((b) => zusatz.push(buerstenText(b, item.rahmenbreite, item.rahmenhoehe).replace(" (Ansicht von innen)", " (v. innen)").replace(/ — Länge \d+ mm/, (m) => m.replace(" — Länge", ", L")).replace(/^Bürste /, "Bürste ")));
             if (c.hakenversatzAktiv) zusatz.push(`X-Maß ${c.xMass != null ? c.xMass : ((c.zMassOben || 0) + (c.zMassUnten || 0))} mm`);
             break;
@@ -3746,6 +3749,10 @@ function saveAktiverKunde(name) { var _a; (_a = window.storage) === null || _a =
 // bestehenden Ein-/Ausschalter in den Einstellungen; der Schalter bleibt zusätzlich bestehen,
 // falls der Chef sich selbst diese Tabs vorübergehend ausblenden möchte. "Kunde zuweisen"
 // (Abschluss) und "Liste" sind für alle sichtbar.
+// Beschreibungen, Hinweise und Berechnungen (Zuschläge, Formeln, Art.-Nr.-Erklärungen) sieht nur der Chef —
+// Mitarbeiter bekommen nur Eingabefelder und die gedruckten Fertigungsmaße.
+function chefP(istChef, props, ...kinder) { return istChef ? React.createElement("p", props, ...kinder) : null; }
+function chefDiv(istChef, props, ...kinder) { return istChef ? React.createElement("div", props, ...kinder) : null; }
 function baueTabs(einstellungen, listenAnzahl, istChef) {
     const tabs = [["konfiguration", "Konfiguration"]];
     // Chef sieht Produktion + Kalkulation IMMER (die frueheren Ausblende-Schalter wirken nicht mehr);
@@ -3956,9 +3963,9 @@ const SPANNRAHMEN_PROFILE = [
         hinweis: "heroal Katalog S. 38, Einhängewinkel-Montage. Maß direkt im Rahmen gemessen (Maß H / Maß B), nicht lichtes Öffnungsmaß. Einhängewinkel-Größe nach Hakenmaß h (siehe Tabelle S. 39).",
     },
     {
-        id: "esf", label: "ESF — Frontmontage flach", artNr: "12915", breite: 43,
-        basis: "lichte", zuschlagBreite: 28, zuschlagHoehe: 28, bestaetigt: true, schiebeverriegelung: true,
-        hinweis: "heroal Katalog S. 40, Schiebeverriegelung-Montage. Achtung: benötigt Schiebeverriegelung (Art. 11845) — separat unten bepreisen. Hinweis: Thomas nannte Art. 12912, im Katalog auf S. 40 steht aber 12915 (11/43) — mit Schiebeverriegelung passt nur 12915.",
+        id: "esf", label: "SE13F — Frontmontage flach", artNr: "12911", breite: 30.5,
+        basis: "lichte", zuschlagBreite: 22, zuschlagHoehe: -6, bestaetigt: true, schiebeverriegelung: true,
+        hinweis: "Profil 12911 (lt. Thomas). Rahmenbreite = lichte Breite + 22 mm, Rahmenhöhe = lichte Höhe − 6 mm. Schiebeverriegelung-Montage: benötigt Schiebeverriegelung (Art. 11845) — separat unten bepreisen.",
     },
 ];
 // Einhängewinkel-Größentabelle lt. heroal Katalog S. 39 — Hakenmaß h [mm] → Artikelnummer.
@@ -4009,7 +4016,7 @@ function buerstenText(b, rahmenbreite, rahmenhoehe) {
     const l = buerstenLaengeMm(b, rahmenbreite, rahmenhoehe);
     return `Bürste ${buerstenSeiteLabel(b.seite)} (Ansicht von innen), ${buerstenLageLabel(b.lage)}, ${b.mass} mm — Länge ${l} mm${b.laenge != null && b.laenge > 0 ? " (abweichend)" : ""}${b.bemerkung ? " — " + b.bemerkung : ""}`;
 }
-// Befestigungsart-Auswahl entfällt — jede Ausführung (ES10/ES14/ESF) hat ihre eigene, feste Montageart.
+// Befestigungsart-Auswahl entfällt — jede Ausführung (ES10/ES14/SE13F) hat ihre eigene, feste Montageart.
 const BEFESTIGUNG_TYPEN = [
     { id: "klemmwinkel1", label: "Klemmwinkel Typ 1 (Standard)" },
 ];
@@ -4263,20 +4270,20 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                                     React.createElement("label", { className: "flex flex-col gap-1 col-span-2" },
                                         React.createElement("span", { className: "text-[11px] uppercase tracking-wide text-[#5B6472] font-medium" }, "Bemerkung (optional)"),
                                         React.createElement("input", { type: "text", value: b.bemerkung, onChange: (e) => upd({ bemerkung: e.target.value }), placeholder: "z.B. von unten ca. 5 cm", className: "border border-[#D8D4C8] rounded-md bg-white px-2.5 py-1.5 text-[14px] text-[#1B1F24] outline-none focus:border-[#E8963B] transition-colors" }))),
-                                React.createElement("p", { className: "text-[11px] text-[#8A8F98] mt-1.5" }, "Zuschnitt: " + buerstenLaengeMm(b, rahmenbreite, rahmenhoehe) + " mm"));
+                                chefP(istChef, { className: "text-[11px] text-[#8A8F98] mt-1.5" }, "Zuschnitt: " + buerstenLaengeMm(b, rahmenbreite, rahmenhoehe) + " mm"));
                         })),
                     React.createElement(Select, { label: "Gewebe", value: gewebeTyp, onChange: setGewebeTyp, options: GEWEBE_TYPEN.map((g) => ({ value: g.id, label: `${g.label} (${g.farbe})` })), className: "col-span-2" })),
-                React.createElement("p", { className: "text-[11px] text-[#8A8F98] -mt-2" }, gewebeObj.info),
-                React.createElement("p", { className: "text-[11px] text-[#8A8F98] -mt-2" },
+                chefP(istChef, { className: "text-[11px] text-[#8A8F98] -mt-2" }, gewebeObj.info),
+                chefP(istChef, { className: "text-[11px] text-[#8A8F98] -mt-2" },
                     "Art.-Nr. Rahmenprofil ",
                     profilObj.artNr,
                     " \u00B7 ",
                     profilObj.hinweis),
-                profilObj.schiebeverriegelung && (React.createElement("p", { className: "text-[11.5px] text-[#B96A16] bg-[#FFF8EF] border border-[#E8963B44] rounded-md px-3 py-2" },
+                profilObj.schiebeverriegelung && (chefP(istChef, { className: "text-[11.5px] text-[#B96A16] bg-[#FFF8EF] border border-[#E8963B44] rounded-md px-3 py-2" },
                     "\u26A0 ",
                     profilObj.label,
                     " ben\u00F6tigt Schiebeverriegelung (Art. 11845, 2 Stk pro Element) \u2014 Preis unter \u201EKalkulation \u2192 Produktpreise\" hinterlegen.")),
-                React.createElement("p", { className: "text-[11.5px] text-[#B96A16] bg-[#FFF8EF] border border-[#E8963B44] rounded-md px-3 py-2" },
+                chefP(istChef, { className: "text-[11.5px] text-[#B96A16] bg-[#FFF8EF] border border-[#E8963B44] rounded-md px-3 py-2" },
                     "\u2139 Einh\u00E4ngewinkel: Hakenma\u00DF = Falzma\u00DF + 2mm = ",
                     hakenmass,
                     "mm \u2192 passend: ",
@@ -4286,7 +4293,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                     " (bis ", einhaengewinkelObj === null || einhaengewinkelObj === void 0 ? void 0 :
                     einhaengewinkelObj.h,
                     "mm, 4 Stk pro Element \u2014 2 oben, 2 unten) \u2014 Preis unter \u201EKalkulation \u2192 Produktpreise\" hinterlegen."),
-                hakenversatzAktiv && (React.createElement("p", { className: "text-[11.5px] text-[#B96A16] bg-[#FFF8EF] border border-[#E8963B44] rounded-md px-3 py-2" },
+                hakenversatzAktiv && (chefP(istChef, { className: "text-[11.5px] text-[#B96A16] bg-[#FFF8EF] border border-[#E8963B44] rounded-md px-3 py-2" },
                     "\u26A0 Ma\u00DF-Info Hakenversatz (X-Ma\u00DF ",
                     xMass,
                     "mm): Lichte H\u00F6he \u2212 Versatz = ",
@@ -4345,11 +4352,13 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                     React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium mb-1" }, "B\u00FCrsten"),
                     buersten.map((b) => React.createElement("div", { key: b.id, className: "text-[13px] font-['IBM_Plex_Mono'] text-[#1B1F24] py-0.5" }, buerstenText(b, rahmenbreite, rahmenhoehe))))),
                 React.createElement("p", { className: "text-[11px] text-[#8A8F98]" },
-                    "Formel: Rahmenma\u00DF = Lichtes Ma\u00DF + ",
-                    profilObj.zuschlagBreite,
-                    "mm (Breite) / ",
-                    profilObj.zuschlagHoehe,
-                    "mm (H\u00F6he) \u2014 Zuschlag ist abh\u00E4ngig vom gew\u00E4hlten Profil (",
+                    "Formel: Rahmenbreite = lichte Breite ",
+                    profilObj.zuschlagBreite >= 0 ? "+ " : "\u2212 ",
+                    Math.abs(profilObj.zuschlagBreite),
+                    "mm, Rahmenh\u00F6he = lichte H\u00F6he ",
+                    profilObj.zuschlagHoehe >= 0 ? "+ " : "\u2212 ",
+                    Math.abs(profilObj.zuschlagHoehe),
+                    "mm \u2014 Zuschlag ist abh\u00E4ngig vom gew\u00E4hlten Profil (",
                     profilObj.label,
                     "), Klemmwinkel Typ 1. Gewebefl\u00E4che = Rahmenau\u00DFenma\u00DF (N\u00E4herung f\u00FCr Materialkalkulation, kein exaktes Zuschnittma\u00DF)."),
                 !profilObj.bestaetigt && (React.createElement("p", { className: "text-[11.5px] text-[#C0392B] bg-[#FDEDEB] border border-[#C0392B] rounded-md px-3 py-2" },
@@ -4496,7 +4505,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                     React.createElement("p", { className: "text-[10.5px] uppercase tracking-wide text-[#5B6472] font-medium mb-2" }, "Sonstiges"),
                     React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4" },
                         React.createElement(Num, { label: "Eckwinkel (4 Stk je Rahmen)", value: getPreis("eckwinkel"), onChange: (v) => setPreis("eckwinkel", v), unit: "\u20AC/Stk", min: 0 }),
-                        React.createElement(Num, { label: "Schiebeverriegelung (11845, f\u00FCr ESF, 4 Stk je Rahmen)", value: getPreis("schiebeverriegelung"), onChange: (v) => setPreis("schiebeverriegelung", v), unit: "\u20AC/Stk", min: 0 }),
+                        React.createElement(Num, { label: "Schiebeverriegelung (11845, f\u00FCr SE13F, 4 Stk je Rahmen)", value: getPreis("schiebeverriegelung"), onChange: (v) => setPreis("schiebeverriegelung", v), unit: "\u20AC/Stk", min: 0 }),
                         React.createElement(Num, { label: "Einh\u00E4ngewinkel (Art. 11819-11890, alle Ausf\u00FChrungen)", value: getPreis("einhaengewinkel"), onChange: (v) => setPreis("einhaengewinkel", v), unit: "\u20AC/Stk", min: 0 }),
                         React.createElement(Num, { label: "Keder", value: getPreis("keder"), onChange: (v) => setPreis("keder", v), unit: "\u20AC/lfm", min: 0 }),
                         React.createElement(Num, { label: "B\u00FCrste (je lfm, alle Spannrahmen)", value: getPreis("buerste"), onChange: (v) => setPreis("buerste", v), unit: "\u20AC/lfm", min: 0 }),
@@ -4549,7 +4558,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                                     "\u00D7",
                                     i.lichteHoehe),
                                 React.createElement("td", { className: "px-3 py-2 text-[#5B6472]" },
-                                    i.profilLabel,
+                                    se13fName(i.profilLabel),
                                     React.createElement("br", null),
                                     React.createElement("span", { className: "text-[10.5px] text-[#8A8F98]" }, i.gewebeLabel)),
                                 React.createElement("td", { className: "px-3 py-2 text-right font-['IBM_Plex_Mono']" }, i.menge),
@@ -4565,16 +4574,16 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
-                                    i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
+                                    istChef && i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
                                         React.createElement(textOffen ? ChevronUp : ChevronDown, { size: 14 }))),
                                     React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Positionstext kopieren" },
                                         React.createElement(Copy, { size: 14 })),
                                     React.createElement("button", { onClick: () => removeFromListe(i.id), className: "text-[#8A8F98] hover:text-[#C0392B]" },
                                         React.createElement(Trash2, { size: 14 })))),
-                                textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
+                                istChef && textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
                                     React.createElement("td", { colSpan: kostenSichtbar ? 10 : 9, className: "px-3 py-3" },
                                         React.createElement("div", { className: "flex items-start justify-between gap-3" },
-                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, i.positionstext),
+                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, se13fName(i.positionstext)),
                                             React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1B1F24] text-white text-[12px] font-medium hover:bg-[#333] transition-colors" }, "Kopieren"))))));
                         })))),
                 React.createElement(RabattSummen, { calc, rab, aendere: rabAendern, ek: kostenSichtbar ? gesamtEk : null }))))))));
@@ -4919,8 +4928,8 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
                     griffleisteVerbaut && (React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3 pl-6" },
                         React.createElement(Select, { label: "Griffleiste Position", value: griffleistePosition, onChange: setGriffleistePosition, options: [{ value: "mittig", label: "Mittig" }, { value: "mass", label: "Eigenes Ma\u00DF" }] }),
                         griffleistePosition === "mass" && React.createElement(Num, { label: "Ma\u00DF UK Rahmen \u2013 Mitte Griffleiste", value: griffleisteMass, onChange: setGriffleisteMass, unit: "mm", min: 0, allowEmpty: true }))))),
-                React.createElement("p", { className: "text-[11px] text-[#8A8F98] -mt-2" }, gewebeObj.info),
-                React.createElement("div", { className: "border border-[#D8D4C8] rounded-md bg-[#FFF8EF] px-3 py-2 text-[11.5px] text-[#8A6438]" },
+                chefP(istChef, { className: "text-[11px] text-[#8A8F98] -mt-2" }, gewebeObj.info),
+                chefDiv(istChef, { className: "border border-[#D8D4C8] rounded-md bg-[#FFF8EF] px-3 py-2 text-[11.5px] text-[#8A6438]" },
                     React.createElement("b", null, ausfuehrungObj.label),
                     " \u2014 Zarge: ",
                     ausfuehrungObj.zargeLabel,
@@ -5362,16 +5371,16 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
-                                    i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
+                                    istChef && i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
                                         React.createElement(textOffen ? ChevronUp : ChevronDown, { size: 14 }))),
                                     React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Positionstext kopieren" },
                                         React.createElement(Copy, { size: 14 })),
                                     React.createElement("button", { onClick: () => removeFromListe(i.id), className: "text-[#8A8F98] hover:text-[#C0392B]" },
                                         React.createElement(Trash2, { size: 14 })))),
-                                textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
+                                istChef && textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
                                     React.createElement("td", { colSpan: kostenSichtbar ? 10 : 9, className: "px-3 py-3" },
                                         React.createElement("div", { className: "flex items-start justify-between gap-3" },
-                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, i.positionstext),
+                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, se13fName(i.positionstext)),
                                             React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1B1F24] text-white text-[12px] font-medium hover:bg-[#333] transition-colors" }, "Kopieren"))))));
                         })))),
                 React.createElement(RabattSummen, { calc, rab, aendere: rabAendern, ek: kostenSichtbar ? gesamtEk : null }))))))));
@@ -5660,7 +5669,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                                 React.createElement("label", { className: "flex flex-col gap-1 col-span-2" },
                                     React.createElement("span", { className: "text-[11px] uppercase tracking-wide text-[#5B6472] font-medium" }, "Bemerkung (optional)"),
                                     React.createElement("input", { type: "text", value: b.bemerkung, onChange: (e) => upd({ bemerkung: e.target.value }), placeholder: "z.B. von unten ca. 5 cm", className: "border border-[#D8D4C8] rounded-md bg-white px-2.5 py-1.5 text-[14px] text-[#1B1F24] outline-none focus:border-[#E8963B] transition-colors" }))),
-                            React.createElement("p", { className: "text-[11px] text-[#8A8F98] mt-1.5" }, "Zuschnitt: " + buerstenLaengeMm(b, fluegelbreite, fluegelhoehe) + " mm"));
+                            chefP(istChef, { className: "text-[11px] text-[#8A8F98] mt-1.5" }, "Zuschnitt: " + buerstenLaengeMm(b, fluegelbreite, fluegelhoehe) + " mm"));
                     })),
                 React.createElement("div", { className: "border border-[#D8D4C8] rounded-md bg-white px-3 py-2.5 flex flex-col gap-2" },
                     React.createElement("label", { className: "flex items-center gap-2 text-[13px] text-[#1B1F24]" },
@@ -5669,8 +5678,8 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                     griffleisteVerbaut && (React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3 pl-6" },
                         React.createElement(Select, { label: "Griffleiste Position", value: griffleistePosition, onChange: setGriffleistePosition, options: [{ value: "mittig", label: "Mittig" }, { value: "mass", label: "Eigenes Ma\u00DF" }] }),
                         griffleistePosition === "mass" && React.createElement(Num, { label: "Ma\u00DF UK Rahmen \u2013 Mitte Griffleiste", value: griffleisteMass, onChange: setGriffleisteMass, unit: "mm", min: 0, allowEmpty: true })))),
-                React.createElement("p", { className: "text-[11px] text-[#8A8F98] -mt-2" }, gewebeObj.info),
-                React.createElement("div", { className: `border rounded-md px-3 py-2 text-[11.5px] ${ausfuehrungObj.bestaetigtBreite ? "border-[#D8D4C8] bg-[#FFF8EF] text-[#8A6438]" : "border-[#C0392B] bg-[#FDEDEB] text-[#C0392B]"}` },
+                chefP(istChef, { className: "text-[11px] text-[#8A8F98] -mt-2" }, gewebeObj.info),
+                chefDiv(istChef, { className: `border rounded-md px-3 py-2 text-[11.5px] ${ausfuehrungObj.bestaetigtBreite ? "border-[#D8D4C8] bg-[#FFF8EF] text-[#8A6438]" : "border-[#C0392B] bg-[#FDEDEB] text-[#C0392B]"}` },
                     !ausfuehrungObj.bestaetigtBreite && "⚠ ",
                     React.createElement("b", null, ausfuehrungObj.label),
                     " \u2014 Zarge: ",
@@ -5994,16 +6003,16 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
-                                    i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
+                                    istChef && i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
                                         React.createElement(textOffen ? ChevronUp : ChevronDown, { size: 14 }))),
                                     React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Positionstext kopieren" },
                                         React.createElement(Copy, { size: 14 })),
                                     React.createElement("button", { onClick: () => removeFromListe(i.id), className: "text-[#8A8F98] hover:text-[#C0392B]" },
                                         React.createElement(Trash2, { size: 14 })))),
-                                textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
+                                istChef && textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
                                     React.createElement("td", { colSpan: kostenSichtbar ? 10 : 9, className: "px-3 py-3" },
                                         React.createElement("div", { className: "flex items-start justify-between gap-3" },
-                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, i.positionstext),
+                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, se13fName(i.positionstext)),
                                             React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1B1F24] text-white text-[12px] font-medium hover:bg-[#333] transition-colors" }, "Kopieren"))))));
                         })))),
                 React.createElement(RabattSummen, { calc, rab, aendere: rabAendern, ek: kostenSichtbar ? gesamtEk : null }))))))));
@@ -6193,8 +6202,8 @@ function LichtschachtKonfigurator({ onZurueck, editRequest, onEditConsumed, defa
                     React.createElement(Num, { label: "Rahmenh\u00F6he", value: rahmenhoehe, onChange: setRahmenhoehe, unit: "mm", min: 200, allowEmpty: true }),
                     React.createElement(Select, { label: "Ausf\u00FChrung", value: ausfuehrungTyp, onChange: setAusfuehrungTyp, options: LICHTSCHACHT_AUSFUEHRUNG.map((a) => ({ value: a.id, label: a.label })), className: "col-span-2" }),
                     React.createElement(Select, { label: "Abdeckmaterial", value: materialTyp, onChange: setMaterialTyp, options: LICHTSCHACHT_MATERIAL.map((m) => ({ value: m.id, label: `${m.label} (${m.farbe})` })), className: "col-span-2" })),
-                React.createElement("p", { className: "text-[11px] text-[#8A8F98] -mt-2" }, materialObj.info),
-                React.createElement("p", { className: "text-[11px] text-[#8A8F98]" }, ausfuehrungObj.id === "offen" ? "Einsatzbereich: Unterhalb liegende Kellerfenster." : "Einsatzbereich: Unterhalb liegende oder oberhalb überstehende Kellerfenster, mit Acrylglas-Option."))),
+                chefP(istChef, { className: "text-[11px] text-[#8A8F98] -mt-2" }, materialObj.info),
+                chefP(istChef, { className: "text-[11px] text-[#8A8F98]" }, ausfuehrungObj.id === "offen" ? "Einsatzbereich: Unterhalb liegende Kellerfenster." : "Einsatzbereich: Unterhalb liegende oder oberhalb überstehende Kellerfenster, mit Acrylglas-Option."))),
             tab === "konfiguration" && (React.createElement("div", { className: "border-t border-[#E2DFD3] pt-4 flex flex-col sm:flex-row items-stretch sm:items-end gap-3" },
                 React.createElement("label", { className: "flex flex-col gap-1 flex-1" },
                     React.createElement("span", { className: "text-[11px] uppercase tracking-wide text-[#5B6472] font-medium" }, "Info-Position für Monteure (optional)"),
@@ -6403,16 +6412,16 @@ function LichtschachtKonfigurator({ onZurueck, editRequest, onEditConsumed, defa
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
-                                    i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
+                                    istChef && i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
                                         React.createElement(textOffen ? ChevronUp : ChevronDown, { size: 14 }))),
                                     React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Positionstext kopieren" },
                                         React.createElement(Copy, { size: 14 })),
                                     React.createElement("button", { onClick: () => removeFromListe(i.id), className: "text-[#8A8F98] hover:text-[#C0392B]" },
                                         React.createElement(Trash2, { size: 14 })))),
-                                textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
+                                istChef && textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
                                     React.createElement("td", { colSpan: kostenSichtbar ? 10 : 9, className: "px-3 py-3" },
                                         React.createElement("div", { className: "flex items-start justify-between gap-3" },
-                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, i.positionstext),
+                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, se13fName(i.positionstext)),
                                             React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1B1F24] text-white text-[12px] font-medium hover:bg-[#333] transition-colors" }, "Kopieren"))))));
                         })))),
                 React.createElement(RabattSummen, { calc, rab, aendere: rabAendern, ek: kostenSichtbar ? gesamtEk : null }))))))));
@@ -6908,16 +6917,16 @@ function KisKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultKunde,
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
-                                    i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
+                                    istChef && i.positionstext && (React.createElement("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" },
                                         React.createElement(textOffen ? ChevronUp : ChevronDown, { size: 14 }))),
                                     React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Positionstext kopieren" },
                                         React.createElement(Copy, { size: 14 })),
                                     React.createElement("button", { onClick: () => removeFromListe(i.id), className: "text-[#8A8F98] hover:text-[#C0392B]" },
                                         React.createElement(Trash2, { size: 14 })))),
-                                textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
+                                istChef && textOffen && i.positionstext && React.createElement("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
                                     React.createElement("td", { colSpan: kostenSichtbar ? 10 : 9, className: "px-3 py-3" },
                                         React.createElement("div", { className: "flex items-start justify-between gap-3" },
-                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, i.positionstext),
+                                            React.createElement("pre", { className: "whitespace-pre-wrap flex-1 m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, se13fName(i.positionstext)),
                                             React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1B1F24] text-white text-[12px] font-medium hover:bg-[#333] transition-colors" }, "Kopieren"))))));
                         })))),
                 React.createElement(RabattSummen, { calc, rab, aendere: rabAendern, ek: kostenSichtbar ? gesamtEk : null }))))))));
@@ -6930,7 +6939,7 @@ function positionKurzbeschreibung(produktKey, item) {
         case "positionsliste_v2":
             return `${item.breite}×${item.hoehe}mm · ${item.system} · ${item.colorLabel}`;
         case "spannrahmen_liste_v1":
-            return `${item.lichteBreite}×${item.lichteHoehe}mm · ${item.profilLabel}`;
+            return `${item.lichteBreite}×${item.lichteHoehe}mm · ${se13fName(item.profilLabel)}`;
         case "drehtuer_liste_v1":
             return `${item.lichteBreite}×${item.lichteHoehe}mm · ${item.ausfuehrungLabel}`;
         case "schiebetuer_liste_v1":
