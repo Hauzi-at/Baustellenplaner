@@ -1777,6 +1777,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
         saveList(next);
         setTab("liste");
         zuruecksetzen();
+        if (onZurueck) onZurueck(); // nach dem Speichern zurück zur Übersicht (Produkt wählen / Warenkorb)
     };
     const removeFromList = (id) => { const next = list.filter((i) => i.id !== id); setList(next); saveList(next); };
     const setPosition = (id, position) => { const next = list.map((i) => (i.id === id ? Object.assign(Object.assign({}, i), { position }) : i)); setList(next); saveList(next); };
@@ -2587,7 +2588,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
                                             (calc.zeilen[listeAktuellerKunde.indexOf(i)] || { netto: i.preisBrutto * i.menge }).netto.toFixed(2),
                                             " \u20AC"),
                                         React.createElement("td", { className: "px-3 py-2 text-right" },
-                                            React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "positionsliste_v2", item: i })], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "positionsliste_v2", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
+                                            React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "positionsliste_v2", item: i })], fix: (rab.fix || {})["positionsliste_v2"], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "positionsliste_v2", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
                                         React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                             React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                                 React.createElement(Pencil, { size: 14 })),
@@ -2750,15 +2751,24 @@ function rabattBetrag(basis, r) {
     const b = r.typ === "eur" ? w : basis * Math.min(w, 100) / 100;
     return Math.max(0, Math.min(basis, Math.round(b * 100) / 100));
 }
+// Rabatt einer Position: eigener Positionsrabatt (auch "0" = bewusst kein Rabatt) hat Vorrang,
+// sonst gilt der Fix-Rabatt des Kunden für das jeweilige Produkt.
+function rabattEffektiv(rab, p) {
+    const o = ((rab && rab.pos) || {})[rabattPosKey(p)];
+    if (o && o.wert !== "" && o.wert != null) return o;
+    const f = ((rab && rab.fix) || {})[p.produktKey];
+    return f && rabattZahl(f.wert) > 0 ? f : null;
+}
 function rabattRechnen(positionen, rab) {
     rab = rab || {};
     const pos = rab.pos || {};
     let summe = 0, posRab = 0;
     const zeilen = positionen.map((p) => {
         const brutto = Math.round((p.item.preisBrutto || 0) * p.item.menge * 100) / 100;
-        const rb = rabattBetrag(brutto, pos[rabattPosKey(p)]);
+        const eff = rabattEffektiv(rab, p);
+        const rb = rabattBetrag(brutto, eff);
         summe += brutto; posRab += rb;
-        return { brutto, rabatt: rb, netto: brutto - rb };
+        return { brutto, rabatt: rb, netto: brutto - rb, r: eff, fix: eff === (rab.fix || {})[p.produktKey] };
     });
     const nachPos = summe - posRab;
     const gesRab = rabattBetrag(nachPos, rab.gesamt);
@@ -2771,9 +2781,9 @@ async function rabattLaden(kunde) {
         const r = await ((_a = window.storage) === null || _a === void 0 ? void 0 : _a.get(RABATT_KEY).catch(() => null));
         const alle = r && r.value ? JSON.parse(r.value) : {};
         const k = alle[kunde] || {};
-        return { pos: k.pos || {}, gesamt: k.gesamt || null };
+        return { pos: k.pos || {}, gesamt: k.gesamt || null, fix: k.fix || {} };
     }
-    catch (e) { return { pos: {}, gesamt: null }; }
+    catch (e) { return { pos: {}, gesamt: null, fix: {} }; }
 }
 async function rabattSpeichern(kunde, rab) {
     var _a;
@@ -2786,21 +2796,67 @@ async function rabattSpeichern(kunde, rab) {
     catch (e) { }
 }
 function useRabatte(kunde) {
-    const [rab, setRab] = useState({ pos: {}, gesamt: null });
+    const [rab, setRab] = useState({ pos: {}, gesamt: null, fix: {} });
+    const offen = useRef(null); // noch nicht gespeicherte Änderung { kunde, rab }
+    const timer = useRef(null);
+    const sofortSpeichern = () => {
+        if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+        if (offen.current) { const o = offen.current; offen.current = null; rabattSpeichern(o.kunde, o.rab); }
+    };
     useEffect(() => {
         let aktiv = true;
-        setRab({ pos: {}, gesamt: null });
+        sofortSpeichern();
+        setRab({ pos: {}, gesamt: null, fix: {} });
         if (kunde) rabattLaden(kunde).then((r) => { if (aktiv) setRab(r); });
         return () => { aktiv = false; };
     }, [kunde]);
-    const aendere = (fn) => { const neu = fn(rab); setRab(neu); if (kunde) rabattSpeichern(kunde, neu); };
+    useEffect(() => () => sofortSpeichern(), []);
+    const aendere = (fn) => {
+        let neu = fn(rab);
+        if (!window.__thIstChef) {
+            // Mitarbeiter: nur der allgemeine Rabatt (Gesamtsumme) in %, max. 10 % — alles andere bleibt unverändert
+            const g = neu.gesamt;
+            const gOk = !g || (g.typ === "pct" && rabattZahl(g.wert) <= MITARBEITER_MAX_RABATT);
+            if (!gOk || JSON.stringify(neu.pos) !== JSON.stringify(rab.pos) || JSON.stringify(neu.fix || {}) !== JSON.stringify(rab.fix || {})) return;
+        }
+        setRab(neu);
+        if (kunde) { offen.current = { kunde, rab: neu }; if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(sofortSpeichern, 400); }
+    };
     return [rab, aendere];
 }
-function RabattFeld({ wert, onChange, titel }) {
-    const r = wert || { typ: "pct", wert: "" };
-    return React.createElement("span", { style: { display: "inline-flex", alignItems: "center", gap: "3px", whiteSpace: "nowrap" }, title: titel || "Rabatt" },
-        React.createElement("input", { type: "text", inputMode: "decimal", value: r.wert == null ? "" : r.wert, placeholder: "0", onChange: (e) => onChange({ typ: r.typ || "pct", wert: e.target.value }), style: { width: "58px", padding: "5px 6px", border: "1px solid #D8D4C8", borderRadius: "6px", fontSize: "13px", textAlign: "right", background: "#fff", fontFamily: "IBM Plex Mono, monospace" } }),
-        React.createElement("button", { type: "button", onClick: () => onChange({ typ: r.typ === "eur" ? "pct" : "eur", wert: r.wert }), title: "Umschalten zwischen % und €", style: { minWidth: "30px", padding: "5px 6px", border: "1px solid #E8963B", borderRadius: "6px", background: "#FFF8EF", color: "#B96A16", fontSize: "13px", fontWeight: 700, cursor: "pointer" } }, r.typ === "eur" ? "€" : "%"));
+const MITARBEITER_MAX_RABATT = 10; // Mitarbeiter dürfen nur den allgemeinen Rabatt (auf die Gesamtsumme) bis max. 10 % eintragen
+function RabattFeld({ wert, onChange, titel, fix, mitarbeiterOK }) {
+    // Beim Tippen gilt der eigene Text (auch leer) — so lässt sich ein angezeigter Fix-Rabatt normal löschen/überschreiben.
+    const [fokus, setFokus] = useState(false);
+    const [text, setText] = useState("");
+    const hatEigen = wert && wert.wert !== "" && wert.wert != null;
+    const fixAktiv = !hatEigen && fix && rabattZahl(fix.wert) > 0;
+    const r = hatEigen ? wert : fixAktiv ? fix : (wert || { typ: "pct", wert: "" });
+    const nurPct = !window.__thIstChef && mitarbeiterOK;
+    if (!window.__thIstChef && !mitarbeiterOK) { // Mitarbeiter: nur Anzeige, keine Eingabe
+        const t = rabattText(r);
+        return React.createElement("span", { style: { fontSize: "12.5px", color: t ? "#C0392B" : "#8A8F98", fontFamily: "IBM Plex Mono, monospace", whiteSpace: "nowrap" } }, t || "\u2014");
+    }
+    return React.createElement("span", { style: { display: "inline-flex", alignItems: "center", gap: "3px", whiteSpace: "nowrap" }, title: fixAktiv ? "Fix-Rabatt des Kunden (zum Ändern einfach überschreiben, 0 = kein Rabatt)" : (titel || "Rabatt") },
+        React.createElement("input", { type: "text", inputMode: "decimal", value: fokus ? text : (r.wert == null ? "" : r.wert), placeholder: "0", onFocus: () => { setText(r.wert == null ? "" : String(r.wert)); setFokus(true); }, onBlur: () => setFokus(false), onChange: (e) => { let v = e.target.value; if (nurPct && rabattZahl(v) > MITARBEITER_MAX_RABATT) v = String(MITARBEITER_MAX_RABATT); setText(v); onChange({ typ: nurPct ? "pct" : (r.typ || "pct"), wert: v }); }, style: { width: "58px", padding: "5px 6px", border: fixAktiv ? "1px solid #E8963B" : "1px solid #D8D4C8", background: fixAktiv ? "#FFF8EF" : "#fff", borderRadius: "6px", fontSize: "13px", textAlign: "right", fontFamily: "IBM Plex Mono, monospace" } }),
+        nurPct ? React.createElement("span", { title: "Mitarbeiter: max. " + MITARBEITER_MAX_RABATT + " %", style: { minWidth: "30px", padding: "5px 6px", color: "#B96A16", fontWeight: 700, fontSize: "13px" } }, "%") : React.createElement("button", { type: "button", onClick: () => onChange({ typ: r.typ === "eur" ? "pct" : "eur", wert: r.wert }), title: "Umschalten zwischen % und €", style: { minWidth: "30px", padding: "5px 6px", border: "1px solid #E8963B", borderRadius: "6px", background: "#FFF8EF", color: "#B96A16", fontSize: "13px", fontWeight: 700, cursor: "pointer" } }, r.typ === "eur" ? "€" : "%"));
+}
+// Fix-Rabatt je Kunde und Produkt (z. B. Geschäftskunden): gilt automatisch für alle Positionen des Kunden
+// im jeweiligen Produkt, solange bei der Position kein eigener Rabatt eingetragen ist.
+function FixRabattPanel({ rab, aendere }) {
+    const [offen, setOffen] = useState(false);
+    if (!window.__thIstChef) return null;
+    const fix = rab.fix || {};
+    const anz = Object.keys(fix).filter((k) => rabattZahl(fix[k] && fix[k].wert) > 0).length;
+    return React.createElement("div", { style: { border: "1px solid #E2DFD3", borderRadius: "8px", background: "#FBFAF5", padding: "6px 10px" } },
+        React.createElement("button", { type: "button", onClick: () => setOffen(!offen), style: { display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: "10px", background: "none", border: "none", cursor: "pointer", fontSize: "12.5px", color: "#5B6472", padding: "2px 0" } },
+            React.createElement("span", null, "Fix-Rabatt je Produkt" + (anz ? " (" + anz + " hinterlegt)" : "")),
+            React.createElement("span", { style: { color: "#B96A16", fontWeight: 700 } }, offen ? "▲" : "▼")),
+        offen && React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: "5px", marginTop: "6px" } },
+            React.createElement("div", { style: { fontSize: "11px", color: "#8A8F98" } }, "Gilt automatisch für alle Positionen dieses Kunden im jeweiligen Produkt. Ein eigener Rabatt bei einer Position hat Vorrang (0 = kein Rabatt)."),
+            PRODUKT_LISTEN_KEYS.map((pl) => React.createElement("div", { key: pl.key, style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", fontSize: "13px", color: "#1B1F24" } },
+                React.createElement("span", null, pl.label),
+                React.createElement(RabattFeld, { wert: fix[pl.key], onChange: (v) => aendere((r) => Object.assign({}, r, { fix: Object.assign({}, r.fix || {}, { [pl.key]: v }) })), titel: "Fix-Rabatt " + pl.label })))));
 }
 // Summenblock mit Rabatt auf die Gesamtsumme (Hauptseite-Warenkorb und Kundenübersicht)
 function RabattSummen({ calc, rab, aendere, ek }) {
@@ -2811,9 +2867,11 @@ function RabattSummen({ calc, rab, aendere, ek }) {
         (calc.positionsRabatt > 0 || calc.gesamtRabatt > 0) && zeile("Summe vor Rabatt", React.createElement("span", { style: mono }, calc.summe.toFixed(2) + " €")),
         calc.positionsRabatt > 0 && zeile("Positionsrabatte", React.createElement("span", { style: Object.assign({}, mono, { color: "#C0392B" }) }, "−" + calc.positionsRabatt.toFixed(2) + " €")),
         zeile("Rabatt auf Gesamtsumme", React.createElement("span", { style: { display: "inline-flex", alignItems: "center", gap: "8px" } },
-            React.createElement(RabattFeld, { wert: rab.gesamt, onChange: (v) => aendere((r) => Object.assign({}, r, { gesamt: v })), titel: "Rabatt auf die gesamte Summe" }),
+            React.createElement(RabattFeld, { mitarbeiterOK: true, wert: rab.gesamt, onChange: (v) => aendere((r) => Object.assign({}, r, { gesamt: v })), titel: "Rabatt auf die gesamte Summe" }),
             calc.gesamtRabatt > 0 && React.createElement("span", { style: Object.assign({}, mono, { color: "#C0392B", minWidth: "78px", textAlign: "right" }) }, "−" + calc.gesamtRabatt.toFixed(2) + " €"))),
-        zeile("Gesamt (brutto)", React.createElement("span", { style: Object.assign({}, mono, { fontSize: "18px", fontWeight: 600 }) }, calc.end.toFixed(2) + " €"), { borderTop: "1px solid #E2DFD3", paddingTop: "5px" }));
+        zeile("Gesamt (brutto)", React.createElement("span", { style: Object.assign({}, mono, { fontSize: "18px", fontWeight: 600 }) }, calc.end.toFixed(2) + " €"), { borderTop: "1px solid #E2DFD3", paddingTop: "5px" }),
+        !window.__thIstChef && rab.gesamt && rab.gesamt.typ !== "eur" && rabattZahl(rab.gesamt.wert) >= MITARBEITER_MAX_RABATT && React.createElement("div", { style: { fontSize: "12px", fontWeight: 600, color: "#B96A16", background: "#FFF8EF", border: "1px solid #E8963B", borderRadius: "8px", padding: "7px 10px", maxWidth: "290px", marginLeft: "auto" } }, "\u26A0 Rabatt ab " + MITARBEITER_MAX_RABATT + " %: bitte R\u00FCcksprache mit dem Vorgesetzten halten. Mehr als " + MITARBEITER_MAX_RABATT + " % kann nur der Chef eintragen."),
+        React.createElement(FixRabattPanel, { rab, aendere }));
 }
 // Eigener, repräsentativer Ausdruck für "Kompletten Kundenauftrag drucken" (Kundenübersicht) —
 // mit vollständigem Briefkopf (Logo + Firmenadresse) und der Adresse des Kunden, damit der
@@ -2836,7 +2894,7 @@ function druckeKundenauftrag(kunde, kundeAdresse, positionen, gesamtEk, gesamtBr
       <td style="padding:7px 4px;color:#5B6472;text-align:right;border-bottom:1px solid #D8D4C8;">${p.item.menge}×</td>
       <td style="padding:7px 4px;color:#8A8F98;text-align:right;font-family:monospace;border-bottom:1px solid #D8D4C8;">${ekWert} €</td>
       <td style="padding:7px 4px;color:#1B1F24;font-weight:700;text-align:right;font-family:monospace;border-bottom:1px solid #D8D4C8;">${vkWert} €</td>
-      ${rabattSp ? `<td style="padding:7px 4px;color:#C0392B;text-align:right;font-family:monospace;border-bottom:1px solid #D8D4C8;">${rc.zeilen[idx].rabatt > 0 ? rabattText((rabatte.pos || {})[rabattPosKey(p)]) + (((rabatte.pos || {})[rabattPosKey(p)] || {}).typ === "eur" ? "" : " (−" + rc.zeilen[idx].rabatt.toFixed(2) + " €)") : ""}</td><td style="padding:7px 4px;color:#1B1F24;font-weight:700;text-align:right;font-family:monospace;border-bottom:1px solid #D8D4C8;">${rc.zeilen[idx].netto.toFixed(2)} €</td>` : ""}
+      ${rabattSp ? `<td style="padding:7px 4px;color:#C0392B;text-align:right;font-family:monospace;border-bottom:1px solid #D8D4C8;">${rc.zeilen[idx].rabatt > 0 ? rabattText(rc.zeilen[idx].r) + (rc.zeilen[idx].r.typ === "eur" ? "" : " (−" + rc.zeilen[idx].rabatt.toFixed(2) + " €)") : ""}</td><td style="padding:7px 4px;color:#1B1F24;font-weight:700;text-align:right;font-family:monospace;border-bottom:1px solid #D8D4C8;">${rc.zeilen[idx].netto.toFixed(2)} €</td>` : ""}
     </tr>`;
     }).join("");
     const adressZeile = [kundeAdresse === null || kundeAdresse === void 0 ? void 0 : kundeAdresse.street, kundeAdresse === null || kundeAdresse === void 0 ? void 0 : kundeAdresse.city].filter(Boolean).join(", ");
@@ -3036,6 +3094,10 @@ function etikettenDetailFuer(produktKey, item) {
             break;
         case "kis_liste_v1":
             ausfuehrung = kurz(item.mechanikLabel);
+            break;
+        case "ersatzteile_liste_v1":
+            ausfuehrung = kurz(item.bezeichnung);
+            if (item.artNr) zusatz.push("Art. " + item.artNr);
             break;
         default: // Rollladen
             ausfuehrung = kurz(item.system || item.ausfuehrung || "");
@@ -3761,8 +3823,8 @@ function baueTabs(einstellungen, listenAnzahl, istChef) {
         tabs.push(["produktion", "Produktion"]);
     if (istChef)
         tabs.push(["kalkulation", "Kalkulation"]);
-    tabs.push(["abschluss", "Kunde zuweisen"]);
-    tabs.push(["liste", `Liste (${listenAnzahl})`]);
+    // "Kunde zuweisen" und "Liste" entfallen: der Kunde wird auf der Hauptseite gewählt, und nach dem
+    // Speichern geht es immer zurück zur Übersicht (dort Warenkorb, Rabatte, Drucken).
     return tabs;
 }
 // Prüft, ob die aktuell im Baustellenplaner angemeldete Person (Name in localStorage, derselbe
@@ -3808,6 +3870,7 @@ const PRODUKT_LISTEN_KEYS = [
     { key: "schiebetuer_liste_v1", label: "Schiebetür", produktRoute: "schiebetuer" },
     { key: "lichtschacht_liste_v1", label: "Lichtschachtabdeckung", produktRoute: "lichtschacht" },
     { key: "kis_liste_v1", label: "IS KIS", produktRoute: "kis" },
+    { key: "ersatzteile_liste_v1", label: "Ersatzteile", produktRoute: "ersatzteile" },
 ];
 // Lädt alle Positionen eines einzelnen Kunden über alle 6 Produkte hinweg — Basis für den
 // Mini-Warenkorb auf der Hauptseite (Produkt wählen) sowie für die Kundenübersicht.
@@ -3938,7 +4001,7 @@ function KundenAuswahl({ value, onChange }) {
                             else if (suchtextGetrimmt) neuFormOeffnen(suchtextGetrimmt);
                         }
                     }, className: "w-full border border-[#D8D4C8] rounded-md pl-8 pr-2.5 py-1.5 text-[14px] outline-none focus:border-[#E8963B] bg-white" })),
-            offen && React.createElement("div", { className: "absolute z-20 left-0 right-0 mt-1 border border-[#D8D4C8] rounded-md bg-white shadow-lg max-h-[240px] overflow-y-auto" },
+            offen && React.createElement("div", { className: "absolute z-20 left-0 right-0 mt-1 border border-[#D8D4C8] rounded-md bg-white shadow-lg max-h-[240px] overflow-y-auto", style: { zIndex: 60 } },
                 !suchtextGetrimmt && React.createElement("button", { type: "button", onMouseDown: (e) => e.preventDefault(), onClick: () => waehle(""), className: "w-full text-left px-3 py-2 text-[13.5px] text-[#5B6472] hover:bg-[#F5F4EF] border-b border-[#E2DFD3]" }, "\u2014 kein Kunde \u2014"),
                 gefiltert.length === 0
                     ? React.createElement("div", { className: "px-3 py-2 text-[13px] text-[#8A8F98]" }, "Keine Treffer.")
@@ -3951,6 +4014,9 @@ function KundenAuswahl({ value, onChange }) {
 // ============================================================
 // Spannrahmen-Ausführungen — TH Sonnenschutz interne Bezeichnungen, jeweils mit eigener Zuschnittformel
 // direkt aus dem heroal IS Katalog (88328 00 01) ausgelesen (gedruckte Seitenzahlen).
+// Basis je Achse: "lichte" = lichtes Maß, "mass" = Maß direkt gemessen (z. B. SE12: Breite lichte, Höhe Maß H).
+function spBreiteBasis(p) { return p.breiteBasis || p.basis; }
+function spHoeheBasis(p) { return p.hoeheBasis || p.basis; }
 const SPANNRAHMEN_PROFILE = [
     {
         id: "es10", label: "ES10 — Frontmontage auf Fenster", artNr: "12908", breite: 35,
@@ -3966,6 +4032,11 @@ const SPANNRAHMEN_PROFILE = [
         id: "esf", label: "SE13F — Frontmontage flach", artNr: "12911", breite: 30.5,
         basis: "lichte", zuschlagBreite: 22, zuschlagHoehe: -6, bestaetigt: true, schiebeverriegelung: true,
         hinweis: "Profil 12911 (lt. Thomas). Rahmenbreite = lichte Breite + 22 mm, Rahmenhöhe = lichte Höhe − 6 mm. Schiebeverriegelung-Montage: benötigt Schiebeverriegelung (Art. 11845) — separat unten bepreisen.",
+    },
+    {
+        id: "se12", label: "SE12 — Mit Wetterschenkel", artNr: "12911", breite: 30.5,
+        basis: "lichte", breiteBasis: "lichte", hoeheBasis: "mass", zuschlagBreite: 24, zuschlagHoehe: 11, bestaetigt: true,
+        hinweis: "Spannrahmen mit Wetterschenkel, nur Profil 12911 (heroal Katalog S. 36, Einhängewinkel). Rahmenbreite = lichte Breite + 24 mm, Rahmenhöhe = Maß H (direkt gemessen) + 11 mm — lt. Thomas +11 mm statt +8 mm wie im Katalog.",
     },
 ];
 // Einhängewinkel-Größentabelle lt. heroal Katalog S. 39 — Hakenmaß h [mm] → Artikelnummer.
@@ -4024,7 +4095,7 @@ const BEFESTIGUNG_TYPEN = [
 // (EK-Preis der Rolle / (Rollenlänge × Rollenbreite)). Marge = (Liste-EK)/EK, nicht der angezeigte
 // Rabatt vom Listenpreis — 33% Rabatt = 49,25% Marge, 30% Rabatt = 42,86% Marge, gewichteter Ø ≈ 45%.
 const DEFAULT_SPANNRAHMEN_PREISE = {
-    profil_es10: 38.95, profil_es14: 36.98, profil_esf: 42.89,
+    profil_es10: 38.95, profil_es14: 36.98, profil_esf: 42.89, profil_se12: 36.98,
     gewebe_classic: 2.30, gewebe_light: 2.30, gewebe_advantage: 3.95, gewebe_clear: 8.72, gewebe_pet: 9.67, gewebe_stainless: 7.05,
     eckwinkel: 0.60, einhaengewinkel: 0.70, keder: 0.30, schiebeverriegelung: 3.90, kleinteile: 2, buerste: 0,
     marge: 45,
@@ -4072,7 +4143,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     const [lichteBreite, setLichteBreite] = useState(null);
     const [lichteHoehe, setLichteHoehe] = useState(null);
     const [profilTyp, setProfilTyp] = useState("es10");
-    const [gewebeTyp, setGewebeTyp] = useState("advantage"); // Standard-Gewebe: IS Advantage
+    const [gewebeTyp, setGewebeTyp] = useState("light"); // Standard-Gewebe: IS Light
     const [befestigungTyp, setBefestigungTyp] = useState("klemmwinkel1");
     const [falzmass, setFalzmass] = useState(13);
     // Hakenversatz in der Höhe ("X-Maß oben"/"X-Maß unten", Bezeichnung wie z. B. bei NEWO
@@ -4098,7 +4169,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
         setLichteBreite(null);
         setLichteHoehe(null);
         setProfilTyp("es10");
-        setGewebeTyp("advantage");
+        setGewebeTyp("light");
         setFalzmass(13);
         setHakenversatzAktiv(false);
         setXMass(0);
@@ -4190,7 +4261,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     const verkaufBrutto = verkaufNetto * (1 + mwst / 100);
     const margeEuro = verkaufNetto - interneKosten;
     const positionstext = [
-        `Lichte Breite: ${lichteBreite !== null && lichteBreite !== void 0 ? lichteBreite : "?"} mm, Lichte Höhe: ${lichteHoehe !== null && lichteHoehe !== void 0 ? lichteHoehe : "?"} mm`,
+        `${spBreiteBasis(profilObj) === "mass" ? "Maß B" : "Lichte Breite"}: ${lichteBreite !== null && lichteBreite !== void 0 ? lichteBreite : "?"} mm, ${spHoeheBasis(profilObj) === "mass" ? "Maß H" : "Lichte Höhe"}: ${lichteHoehe !== null && lichteHoehe !== void 0 ? lichteHoehe : "?"} mm`,
         `Rahmenmaß: ${rahmenbreite} × ${rahmenhoehe} mm`,
         `Montageart: ${befestigungObj.label}`,
         `Profil: ${profilObj.label}`,
@@ -4216,6 +4287,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
         saveSpannrahmenListe(next);
         setTab("liste");
         zuruecksetzen();
+        if (onZurueck) onZurueck(); // nach dem Speichern zurück zur Übersicht (Produkt wählen / Warenkorb)
     };
     const removeFromListe = (id) => { const next = liste.filter((i) => i.id !== id); setListe(next); saveSpannrahmenListe(next); };
     const setPosition = (id, position) => { const next = liste.map((i) => (i.id === id ? Object.assign(Object.assign({}, i), { position }) : i)); setListe(next); saveSpannrahmenListe(next); };
@@ -4240,8 +4312,8 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
             tab === "konfiguration" && (React.createElement("div", { className: "flex flex-col gap-4" },
                 React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3" },
                     React.createElement(Select, { label: "Ausf\u00FChrung", value: profilTyp, onChange: setProfilTyp, options: SPANNRAHMEN_PROFILE.map((p) => ({ value: p.id, label: p.label })), className: "col-span-2" }),
-                    React.createElement(Num, { label: profilObj.basis === "mass" ? "Maß B (direkt im Rahmen gemessen)" : "Lichte Breite", value: lichteBreite, onChange: setLichteBreite, unit: "mm", min: 200, allowEmpty: true }),
-                    React.createElement(Num, { label: profilObj.basis === "mass" ? "Maß H (direkt im Rahmen gemessen)" : "Lichte Höhe", value: lichteHoehe, onChange: setLichteHoehe, unit: "mm", min: 200, allowEmpty: true }),
+                    React.createElement(Num, { label: spBreiteBasis(profilObj) === "mass" ? "Maß B (direkt im Rahmen gemessen)" : "Lichte Breite", value: lichteBreite, onChange: setLichteBreite, unit: "mm", min: 200, allowEmpty: true }),
+                    React.createElement(Num, { label: spHoeheBasis(profilObj) === "mass" ? "Maß H (direkt im Rahmen gemessen)" : "Lichte Höhe", value: lichteHoehe, onChange: setLichteHoehe, unit: "mm", min: 200, allowEmpty: true }),
                     React.createElement(Num, { label: "Falzma\u00DF", value: falzmass, onChange: setFalzmass, unit: "mm", min: 5, className: "col-span-2" }),
                     React.createElement("div", { className: "col-span-2" },
                         React.createElement("label", { className: "flex items-center gap-2 text-[13px] text-[#1B1F24] mb-2" },
@@ -4352,10 +4424,10 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                     React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium mb-1" }, "B\u00FCrsten"),
                     buersten.map((b) => React.createElement("div", { key: b.id, className: "text-[13px] font-['IBM_Plex_Mono'] text-[#1B1F24] py-0.5" }, buerstenText(b, rahmenbreite, rahmenhoehe))))),
                 React.createElement("p", { className: "text-[11px] text-[#8A8F98]" },
-                    "Formel: Rahmenbreite = lichte Breite ",
+                    "Formel: Rahmenbreite = " + (spBreiteBasis(profilObj) === "mass" ? "Maß B " : "lichte Breite "),
                     profilObj.zuschlagBreite >= 0 ? "+ " : "\u2212 ",
                     Math.abs(profilObj.zuschlagBreite),
-                    "mm, Rahmenh\u00F6he = lichte H\u00F6he ",
+                    "mm, Rahmenh\u00F6he = " + (spHoeheBasis(profilObj) === "mass" ? "Ma\u00DF H " : "lichte H\u00F6he "),
                     profilObj.zuschlagHoehe >= 0 ? "+ " : "\u2212 ",
                     Math.abs(profilObj.zuschlagHoehe),
                     "mm \u2014 Zuschlag ist abh\u00E4ngig vom gew\u00E4hlten Profil (",
@@ -4371,8 +4443,8 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                     profilObj.hinweis)),
                 React.createElement("button", { onClick: () => druckeUebersicht("Spannrahmen — " + profilObj.label, kunde, [
                         ["Ausführung", profilObj.label], ["Rahmenprofil", `Art. ${profilObj.artNr}`],
-                        [profilObj.basis === "mass" ? "Maß B" : "Lichte Breite", `${lichteBreite} mm`],
-                        [profilObj.basis === "mass" ? "Maß H" : "Lichte Höhe", `${lichteHoehe} mm`],
+                        [spBreiteBasis(profilObj) === "mass" ? "Maß B" : "Lichte Breite", `${lichteBreite} mm`],
+                        [spHoeheBasis(profilObj) === "mass" ? "Maß H" : "Lichte Höhe", `${lichteHoehe} mm`],
                         ["Rahmenbreite", `${rahmenbreite} mm`], ["Rahmenhöhe", `${rahmenhoehe} mm`],
                         ["Profilumfang", `${umfangM.toFixed(2)} lfm`], ["Gewebefläche", `${gewebeflaecheM2.toFixed(2)} m²`],
                         ["Gewebe", `${gewebeObj.label} (${gewebeObj.farbe})`], ["Farbe Rahmen", displayLabel],
@@ -4570,7 +4642,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                                     (calc.zeilen[listeAktuellerKunde.indexOf(i)] || { netto: i.preisBrutto * i.menge }).netto.toFixed(2),
                                     " \u20AC"),
                                 React.createElement("td", { className: "px-3 py-2 text-right" },
-                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "spannrahmen_liste_v1", item: i })], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "spannrahmen_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
+                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "spannrahmen_liste_v1", item: i })], fix: (rab.fix || {})["spannrahmen_liste_v1"], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "spannrahmen_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
@@ -4704,7 +4776,7 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
     const [lichteBreite, setLichteBreite] = useState(null);
     const [lichteHoehe, setLichteHoehe] = useState(null);
     const [ausfuehrungTyp, setAusfuehrungTyp] = useState("dt3");
-    const [gewebeTyp, setGewebeTyp] = useState("advantage"); // Standard-Gewebe: IS Advantage
+    const [gewebeTyp, setGewebeTyp] = useState("light"); // Standard-Gewebe: IS Light
     const [anschlag, setAnschlag] = useState("links"); // Türanschlag, rein informativ für den Positionstext
     const [heroalNr, setHeroalNr] = useState("44");
     const [customRal, setCustomRal] = useState("7016");
@@ -4721,7 +4793,7 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
         setLichteBreite(null);
         setLichteHoehe(null);
         setAusfuehrungTyp("dt3");
-        setGewebeTyp("advantage");
+        setGewebeTyp("light");
         setAnschlag("links");
         setMenge(1);
         setPositionEingabe("");
@@ -4893,6 +4965,7 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
         saveDrehtuerListe(next);
         setTab("liste");
         zuruecksetzen();
+        if (onZurueck) onZurueck(); // nach dem Speichern zurück zur Übersicht (Produkt wählen / Warenkorb)
     };
     const removeFromListe = (id) => { const next = liste.filter((i) => i.id !== id); setListe(next); saveDrehtuerListe(next); };
     const setPosition = (id, position) => { const next = liste.map((i) => (i.id === id ? Object.assign(Object.assign({}, i), { position }) : i)); setListe(next); saveDrehtuerListe(next); };
@@ -5367,7 +5440,7 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
                                     (calc.zeilen[listeAktuellerKunde.indexOf(i)] || { netto: i.preisBrutto * i.menge }).netto.toFixed(2),
                                     " \u20AC"),
                                 React.createElement("td", { className: "px-3 py-2 text-right" },
-                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "drehtuer_liste_v1", item: i })], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "drehtuer_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
+                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "drehtuer_liste_v1", item: i })], fix: (rab.fix || {})["drehtuer_liste_v1"], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "drehtuer_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
@@ -5473,7 +5546,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     const [offenerPositionstext, setOffenerPositionstext] = useState(null);
     const [rahmenbreite, setRahmenbreite] = useState(null);
     const [rahmenhoehe, setRahmenhoehe] = useState(null);
-    const [gewebeTyp, setGewebeTyp] = useState("advantage"); // Standard-Gewebe: IS Advantage
+    const [gewebeTyp, setGewebeTyp] = useState("light"); // Standard-Gewebe: IS Light
     const [ausfuehrungTyp, setAusfuehrungTyp] = useState("sa1");
     const [laufrichtung, setLaufrichtung] = useState("links");
     const [laufschienenLaenge, setLaufschienenLaenge] = useState(null); // frei eintragbar (mm); leer = nicht angegeben
@@ -5493,7 +5566,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     const zuruecksetzen = () => {
         setRahmenbreite(null);
         setRahmenhoehe(null);
-        setGewebeTyp("advantage");
+        setGewebeTyp("light");
         setAusfuehrungTyp("sa1");
         setLaufrichtung("links");
         setLaufschienenLaenge(null);
@@ -5616,6 +5689,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
         saveSchiebetuerListe(next);
         setTab("liste");
         zuruecksetzen();
+        if (onZurueck) onZurueck(); // nach dem Speichern zurück zur Übersicht (Produkt wählen / Warenkorb)
     };
     const removeFromListe = (id) => { const next = liste.filter((i) => i.id !== id); setListe(next); saveSchiebetuerListe(next); };
     const setPosition = (id, position) => { const next = liste.map((i) => (i.id === id ? Object.assign(Object.assign({}, i), { position }) : i)); setListe(next); saveSchiebetuerListe(next); };
@@ -5999,7 +6073,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                                     (calc.zeilen[listeAktuellerKunde.indexOf(i)] || { netto: i.preisBrutto * i.menge }).netto.toFixed(2),
                                     " \u20AC"),
                                 React.createElement("td", { className: "px-3 py-2 text-right" },
-                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "schiebetuer_liste_v1", item: i })], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "schiebetuer_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
+                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "schiebetuer_liste_v1", item: i })], fix: (rab.fix || {})["schiebetuer_liste_v1"], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "schiebetuer_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
@@ -6175,6 +6249,7 @@ function LichtschachtKonfigurator({ onZurueck, editRequest, onEditConsumed, defa
         saveLichtschachtListe(next);
         setTab("liste");
         zuruecksetzen();
+        if (onZurueck) onZurueck(); // nach dem Speichern zurück zur Übersicht (Produkt wählen / Warenkorb)
     };
     const removeFromListe = (id) => { const next = liste.filter((i) => i.id !== id); setListe(next); saveLichtschachtListe(next); };
     const setPosition = (id, position) => { const next = liste.map((i) => (i.id === id ? Object.assign(Object.assign({}, i), { position }) : i)); setListe(next); saveLichtschachtListe(next); };
@@ -6408,7 +6483,7 @@ function LichtschachtKonfigurator({ onZurueck, editRequest, onEditConsumed, defa
                                     (calc.zeilen[listeAktuellerKunde.indexOf(i)] || { netto: i.preisBrutto * i.menge }).netto.toFixed(2),
                                     " \u20AC"),
                                 React.createElement("td", { className: "px-3 py-2 text-right" },
-                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "lichtschacht_liste_v1", item: i })], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "lichtschacht_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
+                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "lichtschacht_liste_v1", item: i })], fix: (rab.fix || {})["lichtschacht_liste_v1"], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "lichtschacht_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
@@ -6425,6 +6500,205 @@ function LichtschachtKonfigurator({ onZurueck, editRequest, onEditConsumed, defa
                                             React.createElement("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1B1F24] text-white text-[12px] font-medium hover:bg-[#333] transition-colors" }, "Kopieren"))))));
                         })))),
                 React.createElement(RabattSummen, { calc, rab, aendere: rabAendern, ek: kostenSichtbar ? gesamtEk : null }))))))));
+}
+// ============================================================
+// ERSATZTEILE (freie Positionen: Bezeichnung, Art.-Nr., Menge, EK/VK) mit eigenem Teilestamm
+// ============================================================
+const ERSATZTEILE_LISTE_KEY = "ersatzteile_liste_v1";
+const ERSATZTEILE_STAMM_KEY = "ersatzteile_stamm_v1";
+const ERSATZ_AUFSCHLAG = 35; // % auf EK, wenn kein VK eingetragen ist (wie bei den anderen Produkten)
+const ERSATZ_MWST = 20;
+function ersatzLadenListe(key, set) {
+    var _a;
+    (_a = window.storage) === null || _a === void 0 ? void 0 : _a.get(key).then((r) => { if (r && r.value) { try { set(JSON.parse(r.value)); } catch (e) { } } }).catch(() => { });
+}
+function ersatzSpeichern(key, l) { var _a; (_a = window.storage) === null || _a === void 0 ? void 0 : _a.set(key, JSON.stringify(l)).catch(() => { }); }
+function ErsatzteileKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultKunde, einstellungen, istChef }) {
+    const h = React.createElement;
+    const [tab, setTab] = useState("konfiguration");
+    const [liste, setListe] = useState([]);
+    const [stamm, setStamm] = useState([]);
+    const [kunde, setKunde] = useState(defaultKunde || "");
+    const [bezeichnung, setBezeichnung] = useState("");
+    const [artNr, setArtNr] = useState("");
+    const [farbe, setFarbe] = useState("");
+    const [einheit, setEinheit] = useState("Stk");
+    const [menge, setMenge] = useState(1);
+    const [ek, setEk] = useState(null);
+    const [vkNetto, setVkNetto] = useState(null);
+    const [bemerkung, setBemerkung] = useState("");
+    const [positionEingabe, setPositionEingabe] = useState("");
+    const [bearbeitungsId, setBearbeitungsId] = useState(null);
+    const [kostenSichtbar, setKostenSichtbar] = useState(false);
+    const [offenerPositionstext, setOffenerPositionstext] = useState(null);
+    const [stammAuswahl, setStammAuswahl] = useState("");
+    useEffect(() => { ersatzLadenListe(ERSATZTEILE_LISTE_KEY, setListe); ersatzLadenListe(ERSATZTEILE_STAMM_KEY, setStamm); }, []);
+    const zuruecksetzen = () => {
+        setBezeichnung(""); setArtNr(""); setFarbe(""); setEinheit("Stk"); setMenge(1); setEk(null); setVkNetto(null);
+        setBemerkung(""); setPositionEingabe(""); setBearbeitungsId(null); setStammAuswahl("");
+    };
+    const kundeWechsel = (name) => { zuruecksetzen(); setKunde(name); };
+    const ladeZumBearbeiten = (item) => {
+        const c = item.config || {};
+        setBezeichnung(item.bezeichnung || ""); setArtNr(item.artNr || ""); setFarbe(c.farbe || ""); setEinheit(c.einheit || "Stk");
+        setMenge(item.menge != null ? item.menge : 1); setEk(c.ek != null ? c.ek : (item.preisEinzelEk || null)); setVkNetto(c.vkNetto != null ? c.vkNetto : null);
+        setBemerkung(c.bemerkung || ""); setPositionEingabe(item.position || "");
+        setKunde(item.kunde === "—" ? "" : item.kunde); setBearbeitungsId(item.id); setTab("konfiguration");
+    };
+    useEffect(() => {
+        if (editRequest && liste.length > 0) {
+            const treffer = liste.find((i) => i.id === editRequest.id);
+            if (treffer) { ladeZumBearbeiten(treffer); onEditConsumed === null || onEditConsumed === void 0 ? void 0 : onEditConsumed(); }
+        }
+    }, [editRequest, liste]);
+    const stammWaehlen = (id) => {
+        setStammAuswahl(id);
+        const t = stamm.find((s) => String(s.id) === String(id));
+        if (!t) return;
+        setBezeichnung(t.bezeichnung || ""); setArtNr(t.artNr || ""); setFarbe(t.farbe || ""); setEinheit(t.einheit || "Stk");
+        setEk(t.ek != null ? t.ek : null); setVkNetto(t.vkNetto != null ? t.vkNetto : null);
+    };
+    const ekWert = ek || 0;
+    const vkNettoRechnerisch = vkNetto != null && vkNetto > 0 ? vkNetto : ekWert * (1 + ERSATZ_AUFSCHLAG / 100);
+    const vkBruttoEinzel = vkNettoRechnerisch * (1 + ERSATZ_MWST / 100);
+    const positionstext = [
+        `Ersatzteil: ${bezeichnung || "?"}`,
+        artNr ? `Art.-Nr.: ${artNr}` : null,
+        farbe ? `Farbe: ${farbe}` : null,
+        `Menge: ${menge} ${einheit}`,
+        bemerkung ? `Bemerkung: ${bemerkung}` : null,
+    ].filter(Boolean).join("\n");
+    const eingabeUnvollstaendig = !bezeichnung.trim();
+    const addToListe = () => {
+        if (eingabeUnvollstaendig) return;
+        const config = { farbe, einheit, ek, vkNetto, bemerkung };
+        const item = {
+            id: bearbeitungsId !== null && bearbeitungsId !== void 0 ? bearbeitungsId : Date.now(), position: positionEingabe, kunde: kunde || "—",
+            bezeichnung: bezeichnung.trim(), artNr: artNr.trim(), menge, positionstext, config,
+            preisEinzelEk: ekWert, preisNetto: vkNettoRechnerisch, preisBrutto: vkBruttoEinzel,
+        };
+        const next = bearbeitungsId ? liste.map((i) => (i.id === bearbeitungsId ? item : i)) : [...liste, item];
+        setListe(next); ersatzSpeichern(ERSATZTEILE_LISTE_KEY, next); setTab("liste"); zuruecksetzen(); if (onZurueck) onZurueck();
+    };
+    const removeFromListe = (id) => { const next = liste.filter((i) => i.id !== id); setListe(next); ersatzSpeichern(ERSATZTEILE_LISTE_KEY, next); };
+    const setPosition = (id, position) => { const next = liste.map((i) => (i.id === id ? Object.assign({}, i, { position }) : i)); setListe(next); ersatzSpeichern(ERSATZTEILE_LISTE_KEY, next); };
+    const inStammSpeichern = () => {
+        if (eingabeUnvollstaendig) return;
+        const vorhanden = stamm.find((s) => (artNr.trim() && s.artNr === artNr.trim()) || (!artNr.trim() && s.bezeichnung === bezeichnung.trim()));
+        const eintrag = { id: vorhanden ? vorhanden.id : Date.now(), bezeichnung: bezeichnung.trim(), artNr: artNr.trim(), farbe, einheit, ek, vkNetto };
+        const next = vorhanden ? stamm.map((s) => (s.id === vorhanden.id ? eintrag : s)) : [...stamm, eintrag];
+        setStamm(next); ersatzSpeichern(ERSATZTEILE_STAMM_KEY, next); setStammAuswahl(String(eintrag.id));
+    };
+    const ausStammLoeschen = (id) => { const next = stamm.filter((s) => s.id !== id); setStamm(next); ersatzSpeichern(ERSATZTEILE_STAMM_KEY, next); };
+    const listeAktuellerKunde = liste.filter((i) => i.kunde === (kunde || "—"));
+    const [rab, rabAendern] = useRabatte(kunde);
+    const calc = rabattRechnen(listeAktuellerKunde.map((it) => ({ produktKey: ERSATZTEILE_LISTE_KEY, item: it })), rab);
+    const gesamtEk = listeAktuellerKunde.reduce((s, i) => s + (i.preisEinzelEk || 0) * i.menge, 0);
+    const tabs = [["konfiguration", "Konfiguration"]];
+    if (istChef) tabs.push(["stamm", `Teilestamm (${stamm.length})`]);
+    // "Kunde zuweisen" und "Liste" entfallen (Kunde auf der Hauptseite, nach dem Speichern zurück zur Übersicht)
+    const inputCls = "border border-[#D8D4C8] rounded-md bg-white px-2.5 py-1.5 text-[15px] text-[#1B1F24] outline-none focus:border-[#E8963B] transition-colors";
+    const feld = (label, wert, set, platzhalter, cls) => h("label", { className: `flex flex-col gap-1 ${cls || ""}` },
+        h("span", { className: "text-[11px] uppercase tracking-wide text-[#5B6472] font-medium" }, label),
+        h("input", { type: "text", value: wert, onChange: (e) => set(e.target.value), placeholder: platzhalter || "", className: inputCls }));
+    return (h("div", { className: "min-h-screen w-full overflow-x-hidden", style: { background: "#F5F4EF" } },
+        h("style", null, `* { font-family: 'Inter', -apple-system, sans-serif; } .font-oswald { font-family: 'Oswald', sans-serif; }`),
+        h("div", { className: "max-w-5xl mx-auto px-4 py-6 md:py-10" },
+            onZurueck && (h("button", { onClick: onZurueck, className: "text-[12px] text-[#5B6472] hover:text-[#1B1F24] mb-3 flex items-center gap-1" }, "← Andere Produkte")),
+            h("div", { className: "mb-6 md:mb-8 flex items-center gap-3" },
+                h("img", { src: LOGO_IMAGE, alt: "TH Sonnenschutz Logo", className: "w-12 h-12 md:w-14 md:h-14 shrink-0" }),
+                h("div", { className: "min-w-0" },
+                    h("div", { className: "text-[11px] tracking-[0.2em] uppercase text-[#E8963B] font-oswald font-semibold mb-1" }, "TH Sonnenschutz — Produktion"),
+                    h("h1", { className: "text-[26px] md:text-[32px] font-oswald font-semibold text-[#1B1F24] leading-tight" }, "Ersatzteile"),
+                    h("p", { className: "text-[13px] text-[#5B6472] mt-1" }, "Einzelteile und Ersatzteile frei erfassen — mit Kunde, Rabatt und Produktionsliste."))),
+            h("div", { className: "flex gap-1 mb-4 border-b border-[#E2DFD3] overflow-x-auto" }, tabs.map(([id, label]) => (h("button", { key: id, onClick: () => setTab(id), className: `px-3.5 py-2 text-[13px] font-medium border-b-2 -mb-px whitespace-nowrap transition-colors ${tab === id ? "border-[#E8963B] text-[#1B1F24]" : "border-transparent text-[#5B6472] hover:text-[#1B1F24]"}` }, label)))),
+            tab === "konfiguration" && (h("div", { className: "flex flex-col gap-4" },
+                stamm.length > 0 && h("label", { className: "flex flex-col gap-1" },
+                    h("span", { className: "text-[11px] uppercase tracking-wide text-[#5B6472] font-medium" }, "Aus Teilestamm wählen (optional)"),
+                    h("select", { value: stammAuswahl, onChange: (e) => stammWaehlen(e.target.value), className: "border border-[#D8D4C8] rounded-md bg-white px-2.5 py-1.5 text-[14px] text-[#1B1F24] outline-none focus:border-[#E8963B]" },
+                        h("option", { value: "" }, "— Teil auswählen —"),
+                        stamm.map((s) => h("option", { key: s.id, value: String(s.id) }, s.bezeichnung + (s.artNr ? ` (${s.artNr})` : ""))))),
+                h("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3" },
+                    feld("Bezeichnung", bezeichnung, setBezeichnung, "z.B. Ersatz-Bürste 11 mm", "sm:col-span-2"),
+                    feld("Art.-Nr.", artNr, setArtNr, "z.B. 3473 00"),
+                    feld("Farbe (optional)", farbe, setFarbe, "z.B. Anthrazit"),
+                    h(Num, { label: "Menge", value: menge, onChange: setMenge, step: 0.5, min: 0.5 }),
+                    feld("Einheit", einheit, setEinheit, "Stk, m, Paar ..."),
+                    feld("Bemerkung (optional)", bemerkung, setBemerkung, "z.B. für Pos. 3, Lieferung bis KW 12", "sm:col-span-2")),
+                istChef && h("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3 border border-[#E2DFD3] rounded-lg bg-white px-3.5 py-3" },
+                    h(Num, { label: "EK netto je " + (einheit || "Stk"), value: ek, onChange: setEk, unit: "€", step: 0.01, min: 0, allowEmpty: true }),
+                    h(Num, { label: "VK netto je " + (einheit || "Stk") + " (leer = EK + " + ERSATZ_AUFSCHLAG + " %)", value: vkNetto, onChange: setVkNetto, unit: "€", step: 0.01, min: 0, allowEmpty: true }),
+                    h("div", { className: "sm:col-span-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5B6472]" },
+                        h("span", null, `VK brutto je ${einheit || "Stk"}: `, h("b", { className: "font-['IBM_Plex_Mono'] text-[#1B1F24]" }, vkBruttoEinzel.toFixed(2) + " €"), `  ·  Position gesamt: `, h("b", { className: "font-['IBM_Plex_Mono'] text-[#1B1F24]" }, (vkBruttoEinzel * menge).toFixed(2) + " €")),
+                        h("button", { onClick: inStammSpeichern, disabled: eingabeUnvollstaendig, className: "px-3 py-1.5 rounded-md border border-[#E8963B] bg-[#FFF8EF] text-[#B96A16] text-[12px] font-semibold disabled:opacity-40" }, "In Teilestamm speichern"))),
+                !istChef && h("p", { className: "text-[11.5px] text-[#8A8F98]" }, "Preise werden vom Chef ergänzt bzw. kommen aus dem Teilestamm."))),
+            tab === "konfiguration" && (h("div", { className: "border-t border-[#E2DFD3] pt-4 mt-4 flex flex-col sm:flex-row items-stretch sm:items-end gap-3" },
+                feld("Info-Position für Monteure (optional)", positionEingabe, setPositionEingabe, "z.B. Pos. 1", "flex-1"),
+                h("button", { onClick: addToListe, disabled: eingabeUnvollstaendig, className: `flex-1 flex items-center justify-center gap-1.5 px-4 py-3 rounded-md text-white text-[14px] font-semibold transition-colors ${eingabeUnvollstaendig ? "bg-[#D8D4C8] cursor-not-allowed" : "bg-[#E8963B] hover:bg-[#d6852e]"}` },
+                    h(ShoppingBag, { size: 17 }), " ", bearbeitungsId ? "Änderungen speichern" : "In den Warenkorb"))),
+            tab === "stamm" && istChef && (h("div", { className: "flex flex-col gap-3" },
+                stamm.length === 0 ? h("div", { className: "text-center py-10 text-[13px] text-[#8A8F98] border border-dashed border-[#D8D4C8] rounded-lg" }, "Noch keine Teile im Stamm. In „Konfiguration“ ein Teil eintragen und „In Teilestamm speichern“ drücken.") :
+                    h("div", { className: "border border-[#E2DFD3] rounded-lg bg-white overflow-hidden overflow-x-auto" },
+                        h("table", { className: "w-full text-[12.5px]" },
+                            h("thead", null, h("tr", { className: "bg-[#F0EEE4] text-[10.5px] uppercase tracking-wide text-[#5B6472]" },
+                                ["Bezeichnung", "Art.-Nr.", "Einheit"].map((t) => h("th", { key: t, className: "text-left px-3 py-2 font-medium" }, t)),
+                                h("th", { className: "text-right px-3 py-2 font-medium" }, "EK netto"), h("th", { className: "text-right px-3 py-2 font-medium" }, "VK netto"), h("th", { className: "px-2 py-2" }))),
+                            h("tbody", null, stamm.map((s) => h("tr", { key: s.id, className: "border-t border-[#E2DFD3]" },
+                                h("td", { className: "px-3 py-2 text-[#1B1F24]" }, s.bezeichnung, s.farbe ? h("span", { className: "text-[#8A8F98]" }, " · " + s.farbe) : null),
+                                h("td", { className: "px-3 py-2 text-[#5B6472] font-['IBM_Plex_Mono']" }, s.artNr || "—"),
+                                h("td", { className: "px-3 py-2 text-[#5B6472]" }, s.einheit || "Stk"),
+                                h("td", { className: "px-3 py-2 text-right font-['IBM_Plex_Mono']" }, s.ek != null ? s.ek.toFixed(2) + " €" : "—"),
+                                h("td", { className: "px-3 py-2 text-right font-['IBM_Plex_Mono']" }, s.vkNetto != null ? s.vkNetto.toFixed(2) + " €" : "—"),
+                                h("td", { className: "px-2 py-2 text-right" }, h("button", { onClick: () => ausStammLoeschen(s.id), className: "text-[#8A8F98] hover:text-[#C0392B]", title: "Aus Stamm löschen" }, h(Trash2, { size: 14 })))))))))),
+            tab === "abschluss" && (h("div", { className: "flex flex-col gap-4" },
+                h("div", { className: "border border-[#E2DFD3] rounded-lg bg-white px-4 py-3.5" },
+                    h("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3" },
+                        h(KundenAuswahl, { value: kunde, onChange: kundeWechsel }),
+                        h(Num, { label: "Menge", value: menge, onChange: setMenge, unit: einheit || "Stk", step: 0.5, min: 0.5 })),
+                    eingabeUnvollstaendig && (h("p", { className: "text-[11.5px] text-[#C0392B] mb-2" }, "Bitte zuerst eine Bezeichnung in „Konfiguration“ eintragen.")),
+                    h("div", { className: "flex gap-2" },
+                        h("button", { onClick: addToListe, disabled: eingabeUnvollstaendig, className: `flex-1 flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md text-white text-[13px] font-semibold transition-colors ${eingabeUnvollstaendig ? "bg-[#D8D4C8] cursor-not-allowed" : "bg-[#E8963B] hover:bg-[#d6852e]"}` },
+                            h(Plus, { size: 15 }), " ", bearbeitungsId ? "Änderungen speichern" : "Zur Positionsliste hinzufügen"),
+                        bearbeitungsId && (h("button", { onClick: zuruecksetzen, className: "px-3.5 py-2 rounded-md border border-[#D8D4C8] text-[#5B6472] text-[13px] font-medium" }, "Abbrechen")))))),
+            tab === "liste" && (h("div", { className: "flex flex-col gap-3" }, listeAktuellerKunde.length === 0 ? (h("div", { className: "text-center py-10 text-[13px] text-[#8A8F98] border border-dashed border-[#D8D4C8] rounded-lg" }, kunde ? `Für ${kunde} noch keine Ersatzteile.` : "Noch keine Ersatzteile. Zuerst einen Kunden wählen.")) : (h(React.Fragment, null,
+                istChef && h("div", { className: "flex justify-end" },
+                    h("button", { onClick: () => setKostenSichtbar((v) => !v), className: `flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium border ${kostenSichtbar ? "bg-[#1B1F24] text-white border-[#1B1F24]" : "bg-white text-[#5B6472] border-[#D8D4C8]"}` },
+                        kostenSichtbar ? h(Eye, { size: 14 }) : h(EyeOff, { size: 14 }), kostenSichtbar ? "Kosten sichtbar" : "Kosten anzeigen")),
+                h("div", { className: "border border-[#E2DFD3] rounded-lg bg-white overflow-hidden overflow-x-auto" },
+                    h("table", { className: "w-full text-[12.5px]" },
+                        h("thead", null, h("tr", { className: "bg-[#F0EEE4] text-[10.5px] uppercase tracking-wide text-[#5B6472]" },
+                            h("th", { className: "text-right px-2 py-2 font-medium w-8" }, "#"),
+                            h("th", { className: "text-left px-3 py-2 font-medium" }, "Info-Pos."),
+                            h("th", { className: "text-left px-3 py-2 font-medium" }, "Ersatzteil"),
+                            h("th", { className: "text-right px-3 py-2 font-medium" }, "Menge"),
+                            kostenSichtbar && istChef && h("th", { className: "text-right px-3 py-2 font-medium" }, "EK"),
+                            h("th", { className: "text-right px-3 py-2 font-medium" }, "VK (brutto)"),
+                            h("th", { className: "text-right px-3 py-2 font-medium" }, "Rabatt"),
+                            h("th", { className: "px-2 py-2" }))),
+                        h("tbody", null, listeAktuellerKunde.map((i, idx) => {
+                            const textOffen = offenerPositionstext === i.id;
+                            const z = calc.zeilen[idx] || { rabatt: 0, netto: i.preisBrutto * i.menge };
+                            const rk = rabattPosKey({ produktKey: ERSATZTEILE_LISTE_KEY, item: i });
+                            return h(React.Fragment, { key: i.id },
+                                h("tr", { className: "border-t border-[#E2DFD3]" },
+                                    h("td", { className: "px-2 py-2 text-right font-['IBM_Plex_Mono'] text-[#8A8F98]" }, idx + 1),
+                                    h("td", { className: "px-2 py-1.5" }, h("input", { type: "text", value: i.position || "", onChange: (e) => setPosition(i.id, e.target.value), placeholder: "Info", className: "w-full min-w-[70px] border border-[#D8D4C8] rounded px-1.5 py-1 text-[12px] outline-none focus:border-[#E8963B]" })),
+                                    h("td", { className: "px-3 py-2 text-[#1B1F24]" }, i.bezeichnung, h("br", null), h("span", { className: "text-[10.5px] text-[#8A8F98]" }, [i.artNr ? "Art. " + i.artNr : "", (i.config && i.config.farbe) || "", (i.config && i.config.bemerkung) || ""].filter(Boolean).join(" · "))),
+                                    h("td", { className: "px-3 py-2 text-right font-['IBM_Plex_Mono']" }, i.menge + " " + ((i.config && i.config.einheit) || "Stk")),
+                                    kostenSichtbar && istChef && h("td", { className: "px-3 py-2 text-right font-['IBM_Plex_Mono'] text-[#5B6472]" }, ((i.preisEinzelEk || 0) * i.menge).toFixed(2) + " €"),
+                                    h("td", { className: "px-3 py-2 text-right font-['IBM_Plex_Mono'] text-[#1B1F24]" },
+                                        z.rabatt > 0 && h("div", { style: { textDecoration: "line-through", color: "#8A8F98", fontSize: "11px" } }, (i.preisBrutto * i.menge).toFixed(2) + " €"),
+                                        z.netto.toFixed(2) + " €"),
+                                    h("td", { className: "px-3 py-2 text-right" }, h(RabattFeld, { wert: (rab.pos || {})[rk], fix: (rab.fix || {})[ERSATZTEILE_LISTE_KEY], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rk]: v }) })), titel: "Rabatt auf diese Position" })),
+                                    h("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
+                                        h("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" }, h(Pencil, { size: 14 })),
+                                        istChef && h("button", { onClick: () => setOffenerPositionstext(textOffen ? null : i.id), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: textOffen ? "Positionstext ausblenden" : "Positionstext anzeigen" }, h(textOffen ? ChevronUp : ChevronDown, { size: 14 })),
+                                        h("button", { onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(i.positionstext); }, className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Positionstext kopieren" }, h(Copy, { size: 14 })),
+                                        h("button", { onClick: () => removeFromListe(i.id), className: "text-[#8A8F98] hover:text-[#C0392B]" }, h(Trash2, { size: 14 })))),
+                                istChef && textOffen && h("tr", { className: "border-t border-[#E2DFD3] bg-[#F5F4EF]" },
+                                    h("td", { colSpan: kostenSichtbar ? 8 : 7, className: "px-3 py-3" }, h("pre", { className: "whitespace-pre-wrap m-0 text-[12px] font-['IBM_Plex_Mono'] text-[#1B1F24]" }, i.positionstext))));
+                        })))),
+                h(RabattSummen, { calc, rab, aendere: rabAendern, ek: kostenSichtbar && istChef ? gesamtEk : null }))))))));
 }
 // ============================================================
 // IS KIS-KONFIGURATOR (Insektengitter Rollo, heroal IS Katalog S. 218-219)
@@ -6620,6 +6894,7 @@ function KisKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultKunde,
         saveKisListe(next);
         setTab("liste");
         zuruecksetzen();
+        if (onZurueck) onZurueck(); // nach dem Speichern zurück zur Übersicht (Produkt wählen / Warenkorb)
     };
     const removeFromListe = (id) => { const next = liste.filter((i) => i.id !== id); setListe(next); saveKisListe(next); };
     const setPosition = (id, position) => { const next = liste.map((i) => (i.id === id ? Object.assign(Object.assign({}, i), { position }) : i)); setListe(next); saveKisListe(next); };
@@ -6913,7 +7188,7 @@ function KisKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultKunde,
                                     (calc.zeilen[listeAktuellerKunde.indexOf(i)] || { netto: i.preisBrutto * i.menge }).netto.toFixed(2),
                                     " \u20AC"),
                                 React.createElement("td", { className: "px-3 py-2 text-right" },
-                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "kis_liste_v1", item: i })], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "kis_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
+                                    React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey({ produktKey: "kis_liste_v1", item: i })], fix: (rab.fix || {})["kis_liste_v1"], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey({ produktKey: "kis_liste_v1", item: i })]: v }) })), titel: "Rabatt auf diese Position" })),
                                 React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                     React.createElement("button", { onClick: () => ladeZumBearbeiten(i), className: "text-[#8A8F98] hover:text-[#1B1F24] mr-2", title: "Bearbeiten" },
                                         React.createElement(Pencil, { size: 14 })),
@@ -6948,6 +7223,8 @@ function positionKurzbeschreibung(produktKey, item) {
             return `${item.rahmenbreite}×${item.rahmenhoehe}mm · ${item.ausfuehrungLabel}`;
         case "kis_liste_v1":
             return `${item.eb}×${item.eh}mm · ${item.mechanikLabel}`;
+        case "ersatzteile_liste_v1":
+            return [item.bezeichnung, item.artNr ? "Art. " + item.artNr : ""].filter(Boolean).join(" · ");
         default:
             return "—";
     }
@@ -7019,7 +7296,64 @@ function Einstellungen({ onZurueck }) {
                 React.createElement("div", { className: "border border-[#D8D4C8] rounded-lg bg-white px-4 py-3.5" },
                     React.createElement("div", { className: "text-[14px] font-medium text-[#1B1F24]" }, "Chef-Zugang aktiv \u2713"),
                     React.createElement("p", { className: "text-[12px] text-[#8A8F98] mt-1" }, "Auf diesem Ger\u00E4t siehst du jetzt immer die Tabs Produktion und Kalkulation (Zuschnittma\u00DFe, Artikelnummern, Einkaufspreise, Marge). Mitarbeiter sehen sie nie \u2014 au\u00DFer sie kennen das Chef-Passwort und geben es hier ein. Zus\u00E4tzlich gilt: Ist dein Profil im Baustellenplaner als \u201EChef\u201C markiert, siehst du die Tabs auf jedem Ger\u00E4t.")),
-                React.createElement("p", { className: "text-[11px] text-[#8A8F98] mt-2" }, "Kunde zuweisen & Positionsliste sind f\u00FCr alle Mitarbeiter immer sichtbar.")))));
+                React.createElement("p", { className: "text-[11px] text-[#8A8F98] mt-2" }, "Der Kunde wird auf der Hauptseite gew\u00E4hlt; Warenkorb und Positionen sind dort f\u00FCr alle Mitarbeiter immer sichtbar.")))));
+}
+// ============================================================
+// POSITIONSÜBERSICHT (tabellarisch über alle Produkte eines Kunden: Pos.-Nr., Modell, Maße, Preise, Rabatt, Betrag, EK)
+// ============================================================
+const MODELL_KUERZEL = { positionsliste_v2: "ROLL", spannrahmen_liste_v1: "SPR", drehtuer_liste_v1: "DRT", schiebetuer_liste_v1: "SCT", lichtschacht_liste_v1: "LSA", kis_liste_v1: "KIS", ersatzteile_liste_v1: "ERS" };
+function Positionsuebersicht({ kunde, positionen, rab, istChef, onClose }) {
+    const h = React.createElement;
+    const calc = rabattRechnen(positionen, rab);
+    const eur = (n) => (Number(n) || 0).toLocaleString("de-AT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const zahl = (n) => (n == null || n === "" || !isFinite(Number(n))) ? "" : Number(n).toLocaleString("de-AT", { maximumFractionDigits: 1 });
+    // Netto-Faktor je Position (aus dem gespeicherten Netto-/Brutto-Verhältnis, sonst 20 % MwSt)
+    const faktor = (it) => (it.preisBrutto > 0 && it.preisNetto > 0) ? it.preisNetto / it.preisBrutto : 1 / 1.2;
+    let summeNetto = 0, summeEk = 0;
+    const zeilen = positionen.map((p, i) => {
+        const it = p.item, z = calc.zeilen[i], f = faktor(it), menge = it.menge || 1;
+        const m = etikettenMasseFuer(p.produktKey, it);
+        const basisNetto = (it.preisBrutto || 0) * f;
+        const nettoNachRabatt = z.netto * f;
+        const ekEinzel = it.preisEinzelEk || 0;
+        summeNetto += nettoNachRabatt; summeEk += ekEinzel * menge;
+        return { p, it, i, m, menge, basisNetto, preisNetto: z.netto * f / menge, betrag: nettoNachRabatt, rabatt: z.rabatt > 0 ? rabattText(z.r) : "", ekEinzel, ekBetrag: ekEinzel * menge };
+    });
+    // Rabatt auf die Gesamtsumme wirkt anteilig auf alle Positionen
+    const gesRabFaktor = calc.nachPositionsRabatt > 0 ? calc.end / calc.nachPositionsRabatt : 1;
+    const exkl = summeNetto * gesRabFaktor;
+    const inkl = calc.end;
+    const th = (t, r) => h("th", { key: t, className: `${r ? "text-right" : "text-left"} px-3 py-2.5 font-semibold whitespace-nowrap`, style: { position: "sticky", top: 0, background: "#fff", borderBottom: "2px solid #E8963B", zIndex: 1 } }, t);
+    const td = (v, r, extra) => h("td", { className: `px-3 py-2.5 ${r ? "text-right font-['IBM_Plex_Mono']" : ""} whitespace-nowrap`, style: extra }, v);
+    return h("div", { className: "min-h-screen w-full overflow-x-hidden", style: { background: "#F5F4EF" } },
+        h("div", { className: "mx-auto px-4 py-6 md:py-8", style: { maxWidth: "1400px" } },
+            h("button", { onClick: onClose, className: "text-[12px] text-[#5B6472] hover:text-[#1B1F24] mb-3 flex items-center gap-1" }, "← Zurück"),
+            h("div", { className: "mb-4" },
+                h("div", { className: "text-[11px] tracking-[0.2em] uppercase text-[#E8963B] font-semibold mb-1" }, "TH Sonnenschutz"),
+                h("h1", { className: "text-[26px] font-semibold text-[#1B1F24] leading-tight", style: { fontFamily: "Oswald, sans-serif" } }, "Positionsübersicht"),
+                h("p", { className: "text-[13px] text-[#5B6472] mt-1" }, kunde || "")),
+            h("div", { className: "border border-[#E2DFD3] rounded-lg bg-white overflow-x-auto" },
+                h("table", { className: "w-full text-[13px] text-[#1B1F24]", style: { minWidth: istChef ? "1180px" : "900px", borderCollapse: "collapse" } },
+                    h("thead", null, h("tr", { className: "text-[11px] uppercase tracking-wide text-[#1B1F24]" },
+                        th("Pos.Nr."), th("Eigene Nummer"), th("Modell"), th("Bezeichnung"), th("Breite", true), th("Höhe", true), th("Basispreis", true), th("Rab.", true), th("Preis", true), th("Menge", true), th("Betrag", true),
+                        istChef && th("EK Preis", true), istChef && th("EK Betrag", true))),
+                    h("tbody", null, zeilen.map((r) => h("tr", { key: r.p.produktKey + r.it.id, style: { background: r.i % 2 === 0 ? "#FFF8E6" : "#fff", borderBottom: "1px solid #E2DFD3" } },
+                        td(r.p.posNr || 100 + r.i * 10),
+                        td(r.it.position || ""),
+                        td(MODELL_KUERZEL[r.p.produktKey] || ""),
+                        h("td", { className: "px-3 py-2.5" }, h("div", { style: { fontWeight: 600 } }, r.p.produktLabel), h("div", { className: "text-[11.5px] text-[#5B6472]" }, positionKurzbeschreibung(r.p.produktKey, r.it))),
+                        td(zahl(r.m.breite), true), td(zahl(r.m.hoehe), true),
+                        td(eur(r.basisNetto), true), td(r.rabatt, true, { color: "#C0392B" }), td(eur(r.preisNetto), true),
+                        td(zahl(r.menge) + " Stk", true), td(eur(r.betrag), true, { fontWeight: 600 }),
+                        istChef && td(eur(r.ekEinzel), true, { color: "#5B6472" }), istChef && td(eur(r.ekBetrag), true, { color: "#5B6472" })))))),
+            positionen.length === 0 && h("div", { className: "text-center py-10 text-[13px] text-[#8A8F98]" }, "Noch keine Positionen."),
+            h("div", { className: "mt-3 border border-[#E2DFD3] rounded-lg bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-4" },
+                h("div", { className: "text-[14px] text-[#1B1F24]" }, positionen.length + " Positionen"),
+                h("div", { className: "flex items-end ml-auto", style: { gap: "28px" } },
+                    calc.gesamtRabatt > 0 && h("div", { className: "text-right text-[12px] text-[#C0392B]" }, "Rabatt auf Gesamtsumme ", rabattText(rab.gesamt)),
+                    istChef && h("div", { className: "text-right" }, h("div", { className: "text-[18px] font-['IBM_Plex_Mono'] text-[#8A8F98]" }, eur(summeEk) + " €"), h("div", { className: "text-[11px] font-semibold text-[#8A8F98]" }, "EK gesamt")),
+                    h("div", { className: "text-right" }, h("div", { className: "text-[22px] font-['IBM_Plex_Mono'] text-[#5B6472]" }, eur(exkl) + " €"), h("div", { className: "text-[11px] font-semibold text-[#5B6472]" }, "exkl. MwSt.")),
+                    h("div", { className: "text-right", style: { borderLeft: "1px solid #E2DFD3", paddingLeft: "24px" } }, h("div", { className: "text-[22px] font-['IBM_Plex_Mono'] font-semibold", style: { color: "#E8963B" } }, eur(inkl) + " €"), h("div", { className: "text-[11px] font-semibold", style: { color: "#E8963B" } }, "inkl. MwSt."))))));
 }
 function KundenUebersicht({ onZurueck, onBearbeiten }) {
     const [kunden, setKunden] = useState([]);
@@ -7098,10 +7432,12 @@ function KundenUebersicht({ onZurueck, onBearbeiten }) {
         exportiereEtikettenCsv(ausgewaehlt, positionen);
     };
     const [schnittOffen, setSchnittOffen] = useState(false);
+    const [uebersichtOffen, setUebersichtOffen] = useState(false);
     const etikettenDrucken = () => {
         druckeEtiketten(ausgewaehlt, positionen);
     };
     if (schnittOffen) return React.createElement(Schnittoptimierung, { kunde: ausgewaehlt, positionen: positionen, onClose: () => setSchnittOffen(false) });
+    if (uebersichtOffen) return React.createElement(Positionsuebersicht, { kunde: ausgewaehlt, positionen: positionen, rab, istChef: !!window.__thIstChef, onClose: () => setUebersichtOffen(false) });
     return (React.createElement("div", { className: "min-h-screen w-full overflow-x-hidden", style: { background: "#F5F4EF" } },
         React.createElement("style", null, `* { font-family: 'Inter', -apple-system, sans-serif; } .font-oswald { font-family: 'Oswald', sans-serif; }`),
         React.createElement("div", { className: "max-w-5xl mx-auto px-4 py-6 md:py-10" },
@@ -7162,7 +7498,7 @@ function KundenUebersicht({ onZurueck, onBearbeiten }) {
                                         (calc.zeilen[i] ? calc.zeilen[i].netto : p.item.preisBrutto * p.item.menge).toFixed(2),
                                         " \u20AC"),
                                     React.createElement("td", { className: "px-3 py-2 text-right" },
-                                        React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey(p)], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey(p)]: v }) })), titel: "Rabatt auf diese Position" })),
+                                        React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey(p)], fix: (rab.fix || {})[p.produktKey], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey(p)]: v }) })), titel: "Rabatt auf diese Position" })),
                                     React.createElement("td", { className: "px-2 py-2 text-right whitespace-nowrap" },
                                         React.createElement("button", { onClick: () => { var _a; return onBearbeiten((_a = PRODUKT_LISTEN_KEYS.find((pl) => pl.key === p.produktKey)) === null || _a === void 0 ? void 0 : _a.produktRoute, p.item.id); }, className: "text-[#8A8F98] hover:text-[#1B1F24]", title: "Bearbeiten" },
                                             React.createElement(Pencil, { size: 14 })))));
@@ -7172,6 +7508,7 @@ function KundenUebersicht({ onZurueck, onBearbeiten }) {
                         React.createElement("button", { onClick: etikettenExportieren, className: "flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[13px] font-semibold hover:border-[#E8963B] transition-colors" }, "Etiketten-CSV (Label LIVE)"),
                         React.createElement("button", { onClick: etikettenDrucken, className: "flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[13px] font-semibold hover:border-[#E8963B] transition-colors" }, "Etiketten drucken (70\u00D750)"),
                         React.createElement("button", { onClick: () => setSchnittOffen(true), className: "flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[13px] font-semibold hover:border-[#E8963B] transition-colors" }, "Schnittoptimierung"),
+                        React.createElement("button", { onClick: () => setUebersichtOffen(true), className: "flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[13px] font-semibold hover:border-[#E8963B] transition-colors" }, "Positions\u00FCbersicht"),
                         React.createElement("button", { onClick: produktionDrucken, className: "flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[13px] font-semibold hover:border-[#E8963B] transition-colors" }, "Produktionsliste drucken"),
                         React.createElement("button", { onClick: alleDrucken, className: "flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md bg-[#1B1F24] text-white text-[13px] font-semibold hover:bg-[#333] transition-colors" }, "Kompletten Kundenauftrag drucken")))))))));
 }
@@ -7182,7 +7519,8 @@ const PRODUKTE = [
     { id: "drehtuer", label: "Drehtür", beschreibung: "Insektenschutz-Drehtür nach heroal IS", verfuegbar: true },
     { id: "schiebetuer", label: "Schiebetür", beschreibung: "Insektenschutz-Schiebetür nach heroal IS", verfuegbar: true },
     { id: "lichtschacht", label: "Lichtschachtabdeckung", beschreibung: "heroal IS Lichtschachtabdeckung", verfuegbar: true },
-    { id: "kis", label: "IS KIS", beschreibung: "Insektengitter Rollo (heroal IS Katalog S. 218-219)", verfuegbar: true },
+    { id: "kis", suche: "insektengitter rollo fliegengitter", label: "IS KIS", beschreibung: "Insektengitter Rollo (heroal IS Katalog S. 218-219)", verfuegbar: true },
+    { id: "ersatzteile", suche: "ersatzteil einzelteil zubehör teile", label: "Ersatzteile", beschreibung: "Einzel- und Ersatzteile frei erfassen (Art.-Nr., Menge, Preis)", verfuegbar: true },
 ];
 function Hauptseite({ onSelect, onKunden, onEinstellungen, aktiverKunde, kundeDetails, onKundeSetzen, onKundeFertig, onBearbeiten }) {
     // Mini-Warenkorb: alle bereits angelegten Positionen des aktuellen Kunden, direkt auf der
@@ -7216,14 +7554,21 @@ function Hauptseite({ onSelect, onKunden, onEinstellungen, aktiverKunde, kundeDe
     const warenkorbProduktionDrucken = () => {
         druckeProduktionsliste(aktiverKunde, kundeDetails, warenkorb);
     };
+    // Kundenauftrag mit Briefkopf, Kundenadresse und Rabatten (früher nur über die Kundenübersicht erreichbar)
+    const warenkorbKundenauftragDrucken = () => {
+        const ek = warenkorb.reduce((s, p) => s + (p.item.preisEinzelEk || 0) * p.item.menge, 0);
+        loadKundeVollDetails(aktiverKunde, (d) => druckeKundenauftrag(aktiverKunde, d || kundeDetails, warenkorb, ek, warenkorbGesamtBrutto, rab));
+    };
     const warenkorbEtikettenExportieren = () => {
         exportiereEtikettenCsv(aktiverKunde, warenkorb);
     };
     const [schnittOffen, setSchnittOffen] = useState(false);
+    const [uebersichtOffen, setUebersichtOffen] = useState(false);
     const warenkorbEtikettenDrucken = () => {
         druckeEtiketten(aktiverKunde, warenkorb);
     };
     if (schnittOffen) return React.createElement(Schnittoptimierung, { kunde: aktiverKunde, positionen: warenkorb, onClose: () => setSchnittOffen(false) });
+    if (uebersichtOffen) return React.createElement(Positionsuebersicht, { kunde: aktiverKunde, positionen: warenkorb, rab, istChef: !!window.__thIstChef, onClose: () => setUebersichtOffen(false) });
     return (React.createElement("div", { className: "min-h-screen w-full overflow-x-hidden", style: { background: "#F5F4EF" } },
         React.createElement("style", null, `* { font-family: 'Inter', -apple-system, sans-serif; } .font-oswald { font-family: 'Oswald', sans-serif; }`),
         React.createElement("div", { className: "max-w-5xl mx-auto px-4 py-8 md:py-14" },
@@ -7265,7 +7610,7 @@ function Hauptseite({ onSelect, onKunden, onEinstellungen, aktiverKunde, kundeDe
                                 React.createElement("div", { className: "text-[13.5px] font-medium text-[#1B1F24] truncate" }, p.produktLabel + (p.item.position ? ` — ${p.item.position}` : "")),
                                 React.createElement("div", { className: "text-[12px] text-[#8A8F98] truncate" }, positionKurzbeschreibung(p.produktKey, p.item)))),
                         React.createElement("div", { className: "flex items-center gap-2 shrink-0" },
-                            React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey(p)], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey(p)]: v }) })), titel: "Rabatt auf diese Position" }),
+                            React.createElement(RabattFeld, { wert: (rab.pos || {})[rabattPosKey(p)], fix: (rab.fix || {})[p.produktKey], onChange: (v) => rabAendern((r) => Object.assign({}, r, { pos: Object.assign({}, r.pos, { [rabattPosKey(p)]: v }) })), titel: "Rabatt auf diese Position" }),
                             React.createElement("span", { className: "text-[13px] font-['IBM_Plex_Mono'] text-[#1B1F24] text-right", style: { minWidth: "78px" } },
                                 (() => { const z = calc.zeilen[warenkorb.indexOf(p)]; return z && z.rabatt > 0 ? React.createElement("span", { style: { display: "block", textDecoration: "line-through", color: "#8A8F98", fontSize: "11px" } }, z.brutto.toFixed(2) + " €") : null; })(),
                                 `${((calc.zeilen[warenkorb.indexOf(p)] || { netto: p.item.preisBrutto * p.item.menge }).netto).toFixed(2)} €`),
@@ -7278,16 +7623,42 @@ function Hauptseite({ onSelect, onKunden, onEinstellungen, aktiverKunde, kundeDe
                             React.createElement("button", { onClick: warenkorbProduktionDrucken, className: "flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[12.5px] font-medium hover:border-[#E8963B] transition-colors" }, "Produktionsliste drucken"),
                             React.createElement("button", { onClick: warenkorbEtikettenExportieren, className: "flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[12.5px] font-medium hover:border-[#E8963B] transition-colors" }, "Etiketten-CSV (Label LIVE)"),
                             React.createElement("button", { onClick: warenkorbEtikettenDrucken, className: "flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[12.5px] font-medium hover:border-[#E8963B] transition-colors" }, "Etiketten drucken (70\u00D750)"),
-                            React.createElement("button", { onClick: () => setSchnittOffen(true), className: "flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[12.5px] font-medium hover:border-[#E8963B] transition-colors" }, "Schnittoptimierung")),
+                            React.createElement("button", { onClick: () => setSchnittOffen(true), className: "flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[12.5px] font-medium hover:border-[#E8963B] transition-colors" }, "Schnittoptimierung"),
+                            window.__thIstChef && React.createElement("button", { onClick: () => setUebersichtOffen(true), className: "flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[12.5px] font-medium hover:border-[#E8963B] transition-colors" }, "Positions\u00FCbersicht"),
+                            window.__thIstChef && React.createElement("button", { onClick: warenkorbKundenauftragDrucken, className: "flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1B1F24] text-white text-[12.5px] font-medium hover:bg-[#333] transition-colors" }, "Kundenauftrag drucken")),
                         React.createElement(RabattSummen, { calc, rab, aendere: rabAendern, ek: null })))))),
-            React.createElement("button", { onClick: onKunden, className: "w-full text-left border-2 border-[#1B1F24] rounded-xl bg-[#1B1F24] p-5 mb-6 hover:bg-[#333] transition-colors" },
-                React.createElement("span", { className: "text-[17px] font-oswald font-semibold text-white block mb-1" }, "\uD83D\uDC64 Kunden\u00FCbersicht"),
-                React.createElement("p", { className: "text-[13px] text-[#B8BEC7]" }, "Alle Positionen eines Kunden aus allen Produkten zusammen ansehen und drucken")),
-            React.createElement("div", { className: `grid grid-cols-1 sm:grid-cols-2 gap-4 ${!aktiverKunde ? "opacity-50 pointer-events-none" : ""}` }, PRODUKTE.map((p) => (React.createElement("button", { key: p.id, onClick: () => p.verfuegbar && aktiverKunde && onSelect(p.id), disabled: !p.verfuegbar || !aktiverKunde, className: `text-left border rounded-xl p-5 transition-colors ${p.verfuegbar ? "border-[#D8D4C8] bg-white hover:border-[#E8963B] cursor-pointer" : "border-[#E2DFD3] bg-[#F0EEE4] opacity-60 cursor-not-allowed"}` },
-                React.createElement("div", { className: "flex items-center justify-between mb-1.5" },
-                    React.createElement("span", { className: "text-[17px] font-oswald font-semibold text-[#1B1F24]" }, p.label),
-                    !p.verfuegbar && React.createElement("span", { className: "text-[10px] uppercase tracking-wide bg-[#D8D4C8] text-[#5B6472] px-2 py-0.5 rounded-full" }, "Bald")),
-                React.createElement("p", { className: "text-[13px] text-[#5B6472]" }, p.beschreibung))))))));
+            React.createElement(ProduktSuche, { aktiv: !!aktiverKunde, onSelect }))));
+}
+// Produktwahl als Suchleiste mit verdecktem Untermenü: Liste erscheint erst beim Anklicken/Tippen.
+function ProduktSuche({ aktiv, onSelect }) {
+    const h = React.createElement;
+    const [text, setText] = useState("");
+    const [offen, setOffen] = useState(false);
+    const [sel, setSel] = useState(0);
+    const q = text.trim().toLowerCase();
+    const treffer = PRODUKTE.filter((p) => p.verfuegbar && (!q || (p.label + " " + p.beschreibung + " " + (p.suche || "")).toLowerCase().includes(q)));
+    const waehlen = (p) => { if (!p || !aktiv) return; setOffen(false); setText(""); onSelect(p.id); };
+    return h("div", { style: { position: "relative", opacity: aktiv ? 1 : 0.5 } },
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px", border: "2px solid " + (offen ? "#E8963B" : "#D8D4C8"), borderRadius: "12px", background: "#fff", padding: "12px 16px" } },
+            h("span", { style: { fontSize: "18px", color: "#8A8F98" } }, "\uD83D\uDD0D"),
+            h("input", {
+                type: "text", value: text, disabled: !aktiv, placeholder: aktiv ? "Produkt suchen oder w\u00E4hlen \u2026 (z. B. Rollladen, Spannrahmen, Ersatzteile)" : "Zuerst einen Kunden w\u00E4hlen",
+                onFocus: (e) => { setOffen(true); const el = e.target; setTimeout(() => { try { el.scrollIntoView({ block: "start", behavior: "smooth" }); } catch (x) { } }, 60); }, onBlur: () => setTimeout(() => setOffen(false), 150),
+                onChange: (e) => { setText(e.target.value); setSel(0); setOffen(true); },
+                onKeyDown: (e) => {
+                    if (e.key === "ArrowDown") { e.preventDefault(); setSel(Math.min(sel + 1, treffer.length - 1)); }
+                    else if (e.key === "ArrowUp") { e.preventDefault(); setSel(Math.max(sel - 1, 0)); }
+                    else if (e.key === "Enter") { e.preventDefault(); waehlen(treffer[sel] || treffer[0]); }
+                    else if (e.key === "Escape") { setOffen(false); }
+                },
+                style: { flex: 1, border: "none", outline: "none", fontSize: "16px", background: "transparent", color: "#1B1F24", minWidth: 0 } }),
+            h("button", { type: "button", disabled: !aktiv, onMouseDown: (e) => { e.preventDefault(); setOffen(!offen); }, style: { border: "none", background: "none", cursor: "pointer", color: "#B96A16", fontWeight: 700, fontSize: "14px" } }, offen ? "\u25B2" : "\u25BC")),
+        offen && aktiv && h("div", { style: { position: "absolute", left: 0, right: 0, top: "100%", marginTop: "6px", background: "#fff", border: "1px solid #D8D4C8", borderRadius: "12px", boxShadow: "0 8px 24px rgba(0,0,0,0.12)", zIndex: 30, maxHeight: "360px", overflowY: "auto" } },
+            treffer.length === 0 ? h("div", { style: { padding: "14px 16px", fontSize: "13px", color: "#8A8F98" } }, "Kein Produkt gefunden.") :
+                treffer.map((p, idx) => h("button", { key: p.id, type: "button", onMouseDown: (e) => { e.preventDefault(); waehlen(p); }, onMouseEnter: () => setSel(idx),
+                    style: { display: "block", width: "100%", textAlign: "left", padding: "11px 16px", border: "none", borderBottom: "1px solid #EEEBE0", background: idx === sel ? "#FFF8EF" : "#fff", cursor: "pointer" } },
+                    h("div", { style: { fontSize: "16px", fontWeight: 600, color: "#1B1F24", fontFamily: "Oswald, sans-serif" } }, p.label),
+                    h("div", { style: { fontSize: "12.5px", color: "#5B6472" } }, p.beschreibung)))));
 }
 function App() {
     // Der frühere eigene PIN-Screen entfällt hier — der Zugriff läuft bereits über die
@@ -7303,7 +7674,7 @@ function App() {
     const [einstellungen, setEinstellungen] = useState(DEFAULT_EINSTELLUNGEN);
     useEffect(() => { loadEinstellungen(setEinstellungen); }, [produkt]); // bei jedem Produktwechsel neu laden, falls im Einstellungen-Bereich geändert
     const [istChef, setIstChef] = useState(false);
-    useEffect(() => { ladeIstChef(setIstChef); }, [produkt]);
+    useEffect(() => { ladeIstChef((v) => { window.__thIstChef = !!v; setIstChef(v); }); }, [produkt]);
     const bearbeiteAus = (produktRoute, id) => { setEditZiel({ produkt: produktRoute, id }); setProdukt(produktRoute); };
     const editRequestFuer = (name) => (editZiel && editZiel.produkt === name ? { id: editZiel.id } : null);
     const onEditConsumed = () => setEditZiel(null);
@@ -7321,6 +7692,8 @@ function App() {
         return React.createElement(SchiebetuerKonfigurator, { onZurueck: () => setProdukt(null), editRequest: editRequestFuer("schiebetuer"), onEditConsumed, defaultKunde: aktiverKunde, einstellungen, istChef });
     if (produkt === "lichtschacht")
         return React.createElement(LichtschachtKonfigurator, { onZurueck: () => setProdukt(null), editRequest: editRequestFuer("lichtschacht"), onEditConsumed, defaultKunde: aktiverKunde, einstellungen, istChef });
+    if (produkt === "ersatzteile")
+        return React.createElement(ErsatzteileKonfigurator, { onZurueck: () => setProdukt(null), editRequest: editRequestFuer("ersatzteile"), onEditConsumed, defaultKunde: aktiverKunde, einstellungen, istChef });
     if (produkt === "kis")
         return React.createElement(KisKonfigurator, { onZurueck: () => setProdukt(null), editRequest: editRequestFuer("kis"), onEditConsumed, defaultKunde: aktiverKunde, einstellungen, istChef });
     return React.createElement(Hauptseite, { onSelect: setProdukt, onKunden: () => setProdukt("kunden"), onEinstellungen: () => setProdukt("einstellungen"), aktiverKunde, kundeDetails, onKundeSetzen: kundeSetzen, onKundeFertig: kundeFertig, onBearbeiten: bearbeiteAus });
