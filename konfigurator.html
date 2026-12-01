@@ -898,8 +898,7 @@ function EndleisteProfileIcon({ color, h, foot, safe, kind, size = 64 }) {
 }
 // Motorhersteller — genaue Modelle/Nm-Werte werden noch ergänzt, sobald die Daten vorliegen
 const MOTOR_HERSTELLER = [
-    { id: "elero", label: "Elero" },
-    { id: "somfy", label: "Somfy" },
+    { id: "somfy", label: "Somfy" }, // Elero wird nicht mehr verwendet
 ];
 const BEDIENUNG = [
     { id: "gurt", label: "Gurtwickler", cost: 0, art: "gurt" }, // Kosten jetzt über Gurtwickler/Gurtleitrolle/Gurt-Einzelpreise
@@ -1084,7 +1083,8 @@ function Num({ label, value, onChange, unit, step = 1, min = 1, className = "", 
                 onChange(null);
             return;
         }
-        const parsed = parseFloat(text.replace(",", "."));
+        let parsed = parseFloat(text.replace(",", "."));
+        if (unit === "mm" && !isNaN(parsed)) parsed = Math.round(parsed); // Säge arbeitet in ganzen mm
         const clamped = isNaN(parsed) || parsed < min ? min : parsed;
         setText(String(clamped));
         if (clamped !== value)
@@ -1226,15 +1226,16 @@ function makeShadowTexture() {
     ctx.fillRect(0, 0, s, s);
     return new THREE.CanvasTexture(canvas);
 }
-function ColorModal({ open, onClose, current, onSelect, customRal, onCustomRal }) {
+// Behangfarben (Rollladen): weiterhin nur heroal-Standardfarben (keine RAL-Auswahl)
+function ColorModalHeroal({ open, onClose, current, onSelect, customRal, onCustomRal }) {
     var _a, _b;
     const [query, setQuery] = useState("");
     const [ralQuery, setRalQuery] = useState("");
     if (!open)
         return null;
     const filtered = query
-        ? HEROAL_FARBEN.filter((c) => c.nr.includes(query) || c.name.toLowerCase().includes(query.toLowerCase()) || c.ral.includes(query))
-        : HEROAL_FARBEN;
+        ? HEROAL_FARBEN.filter((c) => c.nr !== "39").filter((c) => c.nr.includes(query) || c.name.toLowerCase().includes(query.toLowerCase()) || c.ral.includes(query))
+        : HEROAL_FARBEN.filter((c) => c.nr !== "39");
     const ralMatches = ralQuery
         ? RAL_CLASSIC.filter((r) => r.code.includes(ralQuery) || r.name.toLowerCase().includes(ralQuery.toLowerCase())).slice(0, 30)
         : [];
@@ -1245,17 +1246,17 @@ function ColorModal({ open, onClose, current, onSelect, customRal, onCustomRal }
             React.createElement("div", { className: "flex items-center justify-between px-4 py-3 border-b border-[#E2DFD3] bg-white" },
                 React.createElement("div", { className: "flex items-center gap-2" },
                     React.createElement(Palette, { size: 16, className: "text-[#E8963B]" }),
-                    React.createElement("span", { className: "text-[13px] font-oswald font-semibold uppercase tracking-wide text-[#1B1F24]" }, "heroal Farb\u00FCbersicht")),
+                    React.createElement("span", { className: "text-[13px] font-oswald font-semibold uppercase tracking-wide text-[#1B1F24]" }, "heroal Behangfarbe w\u00E4hlen")),
                 React.createElement("button", { onClick: onClose, className: "text-[#8A8F98] hover:text-[#1B1F24]" },
                     React.createElement(X, { size: 18 }))),
             React.createElement("div", { className: "px-4 py-3 border-b border-[#E2DFD3]" },
                 React.createElement("div", { className: "relative" },
                     React.createElement(Search, { size: 14, className: "absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8A8F98]" }),
-                    React.createElement("input", { autoFocus: true, value: query, onChange: (e) => setQuery(e.target.value), placeholder: "heroal Nr., Name oder RAL suchen\u2026", className: "w-full border border-[#D8D4C8] rounded-md pl-8 pr-2.5 py-1.5 text-[14px] outline-none focus:border-[#E8963B]" }))),
+                    React.createElement("input", { autoFocus: true, value: query, onChange: (e) => setQuery(e.target.value), placeholder: "heroal Nr. oder Name suchen\u2026", className: "w-full border border-[#D8D4C8] rounded-md pl-8 pr-2.5 py-1.5 text-[14px] outline-none focus:border-[#E8963B]" }))),
             React.createElement("div", { className: "overflow-y-auto flex-1 p-3" },
                 !query && (React.createElement(React.Fragment, null,
                     React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium mb-2 px-1" }, "H\u00E4ufig verwendet"),
-                    React.createElement("div", { className: "grid grid-cols-2 gap-1.5 mb-4" }, HEROAL_FARBEN.filter((c) => c.std).map((c) => (React.createElement("button", { key: c.nr, onClick: () => { onSelect(c.nr); if (c.nr !== "39")
+                    React.createElement("div", { className: "grid grid-cols-2 gap-1.5 mb-4" }, HEROAL_FARBEN.filter((c) => c.std && c.nr !== "39").map((c) => (React.createElement("button", { key: c.nr, onClick: () => { onSelect(c.nr); if (c.nr !== "39")
                             onClose(); }, className: `flex items-center gap-2 px-2.5 py-2 rounded-md border text-left ${current === c.nr ? "border-[#E8963B] bg-[#FFF8EF]" : "border-[#E2DFD3] bg-white hover:bg-[#F0EEE4]"}` },
                         React.createElement("span", { className: "w-6 h-6 rounded-md border border-[#D8D4C8] shrink-0", style: { background: c.hex } }),
                         React.createElement("span", { className: "min-w-0" },
@@ -1266,7 +1267,7 @@ function ColorModal({ open, onClose, current, onSelect, customRal, onCustomRal }
                                 c.ral !== "–" && ` · RAL ${c.ral}`)))))),
                     React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium mb-2 px-1" },
                         "Alle heroal Farben (",
-                        HEROAL_FARBEN.length,
+                        (HEROAL_FARBEN.length - 1),
                         ")"))),
                 React.createElement("div", { className: "grid grid-cols-2 gap-1.5" }, filtered.map((c) => (React.createElement("button", { key: c.nr, onClick: () => { onSelect(c.nr); if (c.nr !== "39")
                         onClose(); }, className: `flex items-center gap-2 px-2.5 py-2 rounded-md border text-left ${current === c.nr ? "border-[#E8963B] bg-[#FFF8EF]" : "border-[#E2DFD3] bg-white hover:bg-[#F0EEE4]"}` },
@@ -1296,6 +1297,71 @@ function ColorModal({ open, onClose, current, onSelect, customRal, onCustomRal }
                             " ",
                             r.name))))))))))));
 }
+// Farben: nur noch RAL (Classic) mit RAL-Nummer. Die frühere heroal-Nr.-Auswahl entfällt;
+// intern bleibt heroalNr = "39" (= RAL-Farbe) und customRal = RAL-Code, damit gespeicherte Positionen kompatibel bleiben.
+const RAL_HAEUFIG = ["9005", "9016", "9010", "9006", "9007", "7016", "7035", "7039", "7021", "7043", "8014", "8019", "3004", "5011", "6005", "1013"];
+const STANDARD_RAL = new Set(HEROAL_FARBEN.map((c) => (String(c.ral).match(/^\d{4}/) || [])[0]).filter(Boolean));
+// Alte Positionen (heroal-Nr.) werden beim Bearbeiten auf die RAL-Entsprechung umgestellt, sofern es eine gibt.
+function normalisiereFarbe(nr, ral, std) {
+    if (nr === "39" && ral) return ["39", ral];
+    if (nr == null || nr === "") return ["39", ral || std];
+    const c = HEROAL_FARBEN.find((x) => x.nr === nr);
+    const code = c && (String(c.ral).match(/^\d{4}/) || [])[0];
+    if (code && RAL_CLASSIC.find((r) => r.code === code)) return ["39", code];
+    return [nr, ral || std]; // alte heroal-Farbe ohne RAL-Entsprechung bleibt in der Anzeige erhalten
+}
+// Aufpreis nur bei RAL-Sonderfarben, die nicht zu den bisherigen heroal-Standardfarben gehören
+function istSonderfarbe(nr, ral) { return nr === "39" && !STANDARD_RAL.has(String(ral)); }
+function ColorModal({ open, onClose, current, onSelect, customRal, onCustomRal }) {
+    const h = React.createElement;
+    const [query, setQuery] = useState("");
+    if (!open)
+        return null;
+    const q = query.trim().toLowerCase();
+    const liste = q ? RAL_CLASSIC.filter((r) => r.code.includes(q.replace(/^ral\s*/, "")) || r.name.toLowerCase().includes(q)) : RAL_CLASSIC;
+    const haeufig = RAL_HAEUFIG.map((c) => RAL_CLASSIC.find((r) => r.code === c)).filter(Boolean);
+    const aktuellRal = current === "39" ? customRal : null;
+    const waehlen = (r) => { onSelect("39"); onCustomRal(r.code); setQuery(""); onClose(); };
+    const kachel = (r, kl) => h("button", { key: (kl || "") + r.code, onClick: () => waehlen(r), className: `flex items-center gap-2 px-2.5 py-2 rounded-md border text-left ${aktuellRal === r.code ? "border-[#E8963B] bg-[#FFF8EF]" : "border-[#E2DFD3] bg-white hover:bg-[#F0EEE4]"}` },
+        h("span", { className: "w-6 h-6 rounded-md border border-[#D8D4C8] shrink-0", style: { background: r.hex } }),
+        h("span", { className: "min-w-0" },
+            h("span", { className: "block text-[12.5px] text-[#1B1F24] font-['IBM_Plex_Mono'] font-semibold" }, "RAL " + r.code),
+            h("span", { className: "block text-[10.5px] text-[#8A8F98] truncate" }, r.name)));
+    return (h("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center" },
+        h("div", { className: "absolute inset-0 bg-black/40", onClick: onClose }),
+        h("div", { className: "relative bg-[#F5F4EF] w-full md:w-[520px] md:rounded-xl rounded-t-xl max-h-[85vh] flex flex-col overflow-hidden" },
+            h("div", { className: "flex items-center justify-between px-4 py-3 border-b border-[#E2DFD3] bg-white" },
+                h("div", { className: "flex items-center gap-2" },
+                    h(Palette, { size: 16, className: "text-[#E8963B]" }),
+                    h("span", { className: "text-[13px] font-oswald font-semibold uppercase tracking-wide text-[#1B1F24]" }, "RAL Farbe w\u00E4hlen")),
+                h("button", { onClick: onClose, className: "text-[#8A8F98] hover:text-[#1B1F24]" }, h(X, { size: 18 }))),
+            h("div", { className: "px-4 py-3 border-b border-[#E2DFD3]" },
+                h("div", { className: "relative" },
+                    h(Search, { size: 14, className: "absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8A8F98]" }),
+                    h("input", { autoFocus: true, value: query, onChange: (e) => setQuery(e.target.value), placeholder: "RAL-Nummer oder Name suchen\u2026 (z. B. 7016)", className: "w-full border border-[#D8D4C8] rounded-md pl-8 pr-2.5 py-1.5 text-[14px] outline-none focus:border-[#E8963B]" })),
+                current !== "39" && h("p", { className: "text-[11.5px] text-[#B96A16] mt-2" }, "Aktuell: alte heroal-Farbe \u2014 bitte eine RAL-Farbe w\u00E4hlen.")),
+            h("div", { className: "overflow-y-auto flex-1 p-3" },
+                !q && h(React.Fragment, null,
+                    h("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium mb-2 px-1" }, "H\u00E4ufig verwendet"),
+                    h("div", { className: "grid grid-cols-2 gap-1.5 mb-4" }, haeufig.map((r) => kachel(r, "h"))),
+                    h("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium mb-2 px-1" }, "Alle RAL Classic (" + RAL_CLASSIC.length + ")")),
+                h("div", { className: "grid grid-cols-2 gap-1.5" }, liste.map((r) => kachel(r, "a"))),
+                liste.length === 0 && h("div", { className: "text-center text-[13px] text-[#8A8F98] py-6" }, "Keine RAL-Farbe gefunden.")))));
+}
+// Preisfeld mit Komma/Punkt als Dezimaltrenner: der getippte Text bleibt stehen (z. B. "12," oder "12,5"),
+// der Wert wird laufend übernommen und beim Verlassen des Feldes sauber formatiert.
+function PreisInput({ value, onChange, className }) {
+    const fmt = (v) => (v == null || v === "" || !isFinite(Number(v)) ? "" : String(v).replace(".", ","));
+    const [text, setText] = useState(fmt(value));
+    const [fokus, setFokus] = useState(false);
+    useEffect(() => { if (!fokus) setText(fmt(value)); }, [value, fokus]);
+    return React.createElement("input", {
+        type: "text", inputMode: "decimal", value: text, className,
+        onFocus: () => setFokus(true),
+        onBlur: () => { setFokus(false); const n = parseFloat(text.replace(",", ".")); setText(fmt(isNaN(n) ? 0 : n)); },
+        onChange: (e) => { const t = e.target.value; if (!/^[0-9]*[.,]?[0-9]*$/.test(t)) return; setText(t); const n = parseFloat(t.replace(",", ".")); onChange(isNaN(n) ? 0 : n); },
+    });
+}
 function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultKunde, einstellungen, istChef }) {
     var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k;
     const [tab, setTab] = useState("konfiguration");
@@ -1322,14 +1388,14 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
     const [kh, setKh] = useState(165);
     const [khAutomatik, setKhAutomatik] = useState(true);
     const [blk, setBlk] = useState("20");
-    const [heroalNr, setHeroalNr] = useState("53");
+    const [heroalNr, setHeroalNr] = useState("39");
     const [customRal, setCustomRal] = useState("7016");
     const [behangWieKasten, setBehangWieKasten] = useState(true);
     const [behangNr, setBehangNr] = useState("53");
     const [behangCustomRal, setBehangCustomRal] = useState("7016");
     const [schieneTyp, setSchieneTyp] = useState("htf-drp");
     const [schieneWieKasten, setSchieneWieKasten] = useState(true);
-    const [schieneNr, setSchieneNr] = useState("53");
+    const [schieneNr, setSchieneNr] = useState("39");
     const [schieneCustomRal, setSchieneCustomRal] = useState("7016");
     const [aufdopplungAktiv, setAufdopplungAktiv] = useState(false); // optionale Verstärkung der Führungsschiene
     const [aufdopplungStaerkeMm, setAufdopplungStaerkeMm] = useState(20); // nur ein Artikel (20mm), in 20mm-Schritten erhöhbar
@@ -1338,7 +1404,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
     const [endleisteTyp, setEndleisteTyp] = useState("endleiste45");
     const [endleisteManuell, setEndleisteManuell] = useState(false);
     const [endleisteWieKasten, setEndleisteWieKasten] = useState(true);
-    const [endleisteNr, setEndleisteNr] = useState("53");
+    const [endleisteNr, setEndleisteNr] = useState("39");
     const [endleisteCustomRal, setEndleisteCustomRal] = useState("7016");
     const [welleAutomatik, setWelleAutomatik] = useState(true);
     const [welleManuell, setWelleManuell] = useState("40");
@@ -1364,14 +1430,14 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
         setKh(165);
         setKhAutomatik(true);
         setBlk("20");
-        setHeroalNr("53");
+        setHeroalNr("39");
         setCustomRal("7016");
         setBehangWieKasten(true);
         setBehangNr("53");
         setBehangCustomRal("7016");
         setSchieneTyp("htf-drp");
         setSchieneWieKasten(true);
-        setSchieneNr("53");
+        setSchieneNr("39");
         setSchieneCustomRal("7016");
         setAufdopplungAktiv(false);
         setAufdopplungStaerkeMm(20);
@@ -1380,7 +1446,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
         setEndleisteTyp("endleiste45");
         setEndleisteManuell(false);
         setEndleisteWieKasten(true);
-        setEndleisteNr("53");
+        setEndleisteNr("39");
         setEndleisteCustomRal("7016");
         setWelleAutomatik(true);
         setWelleManuell("40");
@@ -1419,15 +1485,13 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
         setKh(c.kh);
         setKhAutomatik(c.khAutomatik);
         setBlk(c.blk);
-        setHeroalNr(c.heroalNr);
-        setCustomRal(c.customRal);
+        { const [fn, fr] = normalisiereFarbe(c.heroalNr, c.customRal, "7016"); setHeroalNr(fn); setCustomRal(fr); }
         setBehangWieKasten(c.behangWieKasten);
         setBehangNr(c.behangNr);
         setBehangCustomRal(c.behangCustomRal);
         setSchieneTyp(c.schieneTyp);
         setSchieneWieKasten(c.schieneWieKasten);
-        setSchieneNr(c.schieneNr);
-        setSchieneCustomRal(c.schieneCustomRal);
+        { const [fn, fr] = normalisiereFarbe(c.schieneNr, c.schieneCustomRal, "7016"); setSchieneNr(fn); setSchieneCustomRal(fr); }
         setAufdopplungAktiv(c.aufdopplungAktiv || false);
         setAufdopplungStaerkeMm(c.aufdopplungStaerkeMm || 20);
         setAufdopplungBasis(c.aufdopplungBasis || "schienenmass");
@@ -1435,12 +1499,11 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
         setEndleisteTyp(c.endleisteTyp);
         setEndleisteManuell(c.endleisteManuell);
         setEndleisteWieKasten(c.endleisteWieKasten);
-        setEndleisteNr(c.endleisteNr);
-        setEndleisteCustomRal(c.endleisteCustomRal);
+        { const [fn, fr] = normalisiereFarbe(c.endleisteNr, c.endleisteCustomRal, "7016"); setEndleisteNr(fn); setEndleisteCustomRal(fr); }
         setWelleAutomatik(c.welleAutomatik);
         setWelleManuell(c.welleManuell);
         setBedienung(c.bedienung);
-        setMotorHersteller(c.motorHersteller);
+        setMotorHersteller("somfy"); // Elero entfernt — alte Positionen werden auf Somfy umgestellt
         setAustrittSeite(c.austrittSeite);
         setAustrittPos(c.austrittPos);
         setInsektenschutz(c.insektenschutz);
@@ -1516,7 +1579,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
     const eb = ausfuehrung === "einteilig" ? breite : ausfuehrung === "zweiteilig" ? a1 + a2 : a1 + a2 + a3;
     const eh = hoehe;
     const blende = eb - 7;
-    const behanghoehe = eh - kh / 2;
+    const behanghoehe = Math.round(eh - kh / 2); // ganze mm
     const fuehrung = eh - kh;
     const blkZuschnitt = (_b = (_a = BLK_TABLE[kh]) === null || _a === void 0 ? void 0 : _a[blk]) !== null && _b !== void 0 ? _b : null;
     // Behangbreite je Achse: Bockanlage zieht überall EB/AX-65 ab (heroal S.227), Mittelblendkappe
@@ -1561,7 +1624,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
             ? (Math.max(behangbreite1, behangbreite2) * behanghoehe) / 1000000
             : (Math.max(behangbreite1, behangbreite2, behangbreite3) * behanghoehe) / 1000000;
     // --- Kalkulation ---
-    const sonderfarbeAufpreis = heroalNr === "39" ? 1 + params.sonderfarbeAufpreisPct / 100 : 1;
+    const sonderfarbeAufpreis = istSonderfarbe(heroalNr, customRal) ? 1 + params.sonderfarbeAufpreisPct / 100 : 1;
     const materialBehang = flaecheM2 * getPreis(`behang_m2_${behangTyp}`) * sonderfarbeAufpreis;
     // Führungsschiene wird als 6m-Stange eingekauft -> Preis pro 6m-Stange, anteilig nach Lauflänge.
     // Bockanlage: jede Achse ist komplett von 2 eigenen Führungsschienen begrenzt (2 × Achsenzahl,
@@ -1820,25 +1883,20 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
     // Motor-Preistabelle im Preiseditor: je Wellendurchmesser eine Tabelle mit Klasse × (Elero/Somfy × Schalter/Funk).
     // "—" wenn der Hersteller diese Nm-Klasse bei diesem Wellendurchmesser laut Katalog gar nicht anbietet.
     const motorTabelle = (durchmesser, eleroListe, somfyListe) => {
-        const klassen = Array.from(new Set([...eleroListe, ...somfyListe])).sort((a, b) => a - b);
+        const klassen = Array.from(new Set([...somfyListe])).sort((a, b) => a - b);
         const zelle = (verfuegbar, key) => React.createElement("td", { className: "px-1 py-1" }, verfuegbar
-            ? React.createElement("input", { type: "number", value: getPreis(key), onChange: (e) => setPreis(key, parseFloat(e.target.value) || 0), className: "w-full border border-[#D8D4C8] rounded px-1 py-1 text-[11px] font-['IBM_Plex_Mono'] outline-none focus:border-[#E8963B]" })
+            ? React.createElement(PreisInput, { value: getPreis(key), onChange: (v) => setPreis(key, v), className: "w-full border border-[#D8D4C8] rounded px-1 py-1 text-[11px] font-['IBM_Plex_Mono'] outline-none focus:border-[#E8963B]" })
             : React.createElement("span", { className: "block text-center text-[#D8D4C8]" }, "—"));
         const zeilen = klassen.map((nm) => {
-            const eleroVerfuegbar = eleroListe.includes(nm);
             const somfyVerfuegbar = somfyListe.includes(nm);
             const aktiv = nm === empfohleneMotorKlasse && bed.art === "motor" && welleDurchmesser === durchmesser;
             return React.createElement("tr", { key: nm, className: `border-t border-[#E2DFD3] ${aktiv ? "bg-[#FFF8EF]" : ""}` },
                 React.createElement("td", { className: "px-2.5 py-1.5 font-['IBM_Plex_Mono'] text-[#1B1F24]" }, nm, " Nm", aktiv ? " ★" : ""),
-                zelle(eleroVerfuegbar, `motor_elero_${durchmesser}_${nm}`),
-                zelle(eleroVerfuegbar, `motor_elero_${durchmesser}_${nm}_funk`),
                 zelle(somfyVerfuegbar, `motor_somfy_${durchmesser}_${nm}`),
                 zelle(somfyVerfuegbar, `motor_somfy_${durchmesser}_${nm}_funk`));
         });
         const kopf = React.createElement("tr", { className: "bg-[#F0EEE4] text-[10.5px] uppercase tracking-wide text-[#5B6472]" },
             React.createElement("th", { className: "text-left px-2.5 py-1.5 font-medium" }, "Klasse"),
-            React.createElement("th", { className: "text-left px-1 py-1.5 font-medium" }, "Elero Schalter"),
-            React.createElement("th", { className: "text-left px-1 py-1.5 font-medium" }, "Elero Funk"),
             React.createElement("th", { className: "text-left px-1 py-1.5 font-medium" }, "Somfy Schalter"),
             React.createElement("th", { className: "text-left px-1 py-1.5 font-medium" }, "Somfy Funk"));
         return React.createElement("div", { className: "border border-[#E2DFD3] rounded-lg bg-white overflow-hidden mb-3" },
@@ -1852,7 +1910,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
         * { font-family: 'Inter', sans-serif; }
         .font-oswald { font-family: 'Oswald', sans-serif; }
       `),
-        React.createElement(ColorModal, Object.assign({ open: colorTarget !== null, onClose: () => setColorTarget(null) }, colorModalProps)),
+        React.createElement(colorTarget === "behang" ? ColorModalHeroal : ColorModal, Object.assign({ open: colorTarget !== null, onClose: () => setColorTarget(null) }, colorModalProps)),
         React.createElement("div", { className: "max-w-5xl mx-auto px-4 py-6 md:py-10" },
             onZurueck && (React.createElement("button", { onClick: onZurueck, className: "text-[12px] text-[#5B6472] hover:text-[#1B1F24] mb-3 flex items-center gap-1" }, "\u2190 Andere Produkte")),
             React.createElement("div", { className: "mb-6 md:mb-8 flex items-center gap-3" },
@@ -1948,7 +2006,6 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
                                         "mm ermittelt"))) : (React.createElement(Select, { value: kh, onChange: (v) => setKh(parseInt(v)), options: KH_OPTIONS.map((k) => ({ value: k, label: `${k} mm` })) }))),
                             React.createElement(Select, { label: "Bedienung", value: bedienung, onChange: setBedienung, options: BEDIENUNG.map((b) => ({ value: b.id, label: b.label })), className: "col-span-2" }),
                             bed.art === "motor" && (React.createElement(React.Fragment, null,
-                                React.createElement(Select, { label: "Motorhersteller", value: motorHersteller, onChange: setMotorHersteller, options: MOTOR_HERSTELLER.map((m) => ({ value: m.id, label: m.label })), className: "col-span-2" }),
                                 React.createElement("div", { className: `col-span-2 border rounded-md px-3 py-2 ${empfohleneMotorKlasseReicht ? "border-[#D8D4C8] bg-[#FFF8EF]" : "border-[#C0392B] bg-[#FDEDEB]"}` },
                                     React.createElement("div", { className: "flex items-center justify-between" },
                                         React.createElement("span", { className: "text-[13px] text-[#1B1F24]" },
@@ -2013,7 +2070,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
                                 React.createElement("span", { className: "w-8 h-8 rounded-md border border-[#D8D4C8] shrink-0", style: { background: displayHex } }),
                                 React.createElement("span", { className: "flex-1 text-left" },
                                     React.createElement("span", { className: "block text-[14px] text-[#1B1F24]" }, displayLabel),
-                                    React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "heroal Farb\u00FCbersicht \u2014 zum \u00C4ndern tippen")),
+                                    React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "RAL Farbe \u2014 zum \u00C4ndern tippen")),
                                 React.createElement(Palette, { size: 16, className: "text-[#8A8F98]" }))),
                         React.createElement("div", null,
                             React.createElement("span", { className: "text-[11px] uppercase tracking-wide text-[#5B6472] font-medium mb-1.5 block" }, "Behang-Farbe (Rollladenstab)"),
@@ -2021,7 +2078,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
                                 React.createElement("span", { className: "w-8 h-8 rounded-md border border-[#D8D4C8] shrink-0", style: { background: behangColor.hex } }),
                                 React.createElement("span", { className: "flex-1 text-left" },
                                     React.createElement("span", { className: "block text-[14px] text-[#1B1F24]" }, behangColor.label),
-                                    React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "heroal Farb\u00FCbersicht \u2014 zum \u00C4ndern tippen")),
+                                    React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "RAL Farbe \u2014 zum \u00C4ndern tippen")),
                                 React.createElement(Palette, { size: 16, className: "text-[#8A8F98]" }))),
                         React.createElement(Section, { title: "Schiene & Endleiste", defaultOpen: true },
                             React.createElement("div", { className: "flex flex-col gap-4" },
@@ -2431,9 +2488,9 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
                                         React.createElement("td", { className: "px-2 py-1 font-['IBM_Plex_Mono'] text-[#1B1F24] whitespace-nowrap" },
                                             khOpt, "mm", khOpt === kh ? " \u2605" : ""),
                                         React.createElement("td", { className: "px-1 py-1" },
-                                            React.createElement("input", { type: "number", value: getPreis(`blende_oben_${khOpt}`), onChange: (e) => setPreis(`blende_oben_${khOpt}`, parseFloat(e.target.value) || 0), className: "w-full border border-[#D8D4C8] rounded px-1 py-1 text-[11px] font-['IBM_Plex_Mono'] outline-none focus:border-[#E8963B]" })),
+                                            React.createElement(PreisInput, { value: getPreis(`blende_oben_${khOpt}`), onChange: (v) => setPreis(`blende_oben_${khOpt}`, v), className: "w-full border border-[#D8D4C8] rounded px-1 py-1 text-[11px] font-['IBM_Plex_Mono'] outline-none focus:border-[#E8963B]" })),
                                         React.createElement("td", { className: "px-1 py-1" },
-                                            React.createElement("input", { type: "number", value: getPreis(`blende_unten_${khOpt}`), onChange: (e) => setPreis(`blende_unten_${khOpt}`, parseFloat(e.target.value) || 0), className: "w-full border border-[#D8D4C8] rounded px-1 py-1 text-[11px] font-['IBM_Plex_Mono'] outline-none focus:border-[#E8963B]" })))))))),
+                                            React.createElement(PreisInput, { value: getPreis(`blende_unten_${khOpt}`), onChange: (v) => setPreis(`blende_unten_${khOpt}`, v), className: "w-full border border-[#D8D4C8] rounded px-1 py-1 text-[11px] font-['IBM_Plex_Mono'] outline-none focus:border-[#E8963B]" })))))))),
                             React.createElement("p", { className: "text-[10.5px] text-[#8A8F98] -mt-2 mb-4" }, "Art.-Nr. Blende oben: 1065/1070/1075/1077/1080/1085 (KH 125\u2013205). Art.-Nr. Blende unten (FMR 20\u00B0): 1534\u20131539. \u2605 = aktuell gew\u00E4hlte Kastenh\u00F6he. Ab KH 230 kein Katalog-Artikel gelistet."),
                             React.createElement("p", { className: "text-[10.5px] uppercase tracking-wide text-[#5B6472] font-medium mb-2" }, "Endleiste unten"),
                             React.createElement("p", { className: "text-[10.5px] text-[#8A8F98] mb-2" }, "Seit 15.09.2026 als fertiger Behang inkl. Endleiste bezogen \u2014 daher hier kein eigener Preis mehr n\u00F6tig (wird nicht mehr mitgerechnet). Typ/Farbe bleiben nur f\u00FCr Diagramm & Positionstext w\u00E4hlbar."),
@@ -2453,7 +2510,7 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
                                         BLK_OPTIONS.map((b) => {
                                             var _a;
                                             const verfuegbar = ((_a = BLK_TABLE[khOpt]) === null || _a === void 0 ? void 0 : _a[b.id]) != null;
-                                            return (React.createElement("td", { key: b.id, className: "px-1 py-1" }, verfuegbar ? (React.createElement("input", { type: "number", value: getPreis(`blk_${khOpt}_${b.id}`), onChange: (e) => setPreis(`blk_${khOpt}_${b.id}`, parseFloat(e.target.value) || 0), className: "w-full border border-[#D8D4C8] rounded px-1 py-1 text-[11px] font-['IBM_Plex_Mono'] outline-none focus:border-[#E8963B]" })) : (React.createElement("span", { className: "block text-center text-[#D8D4C8]" }, "\u2014"))));
+                                            return (React.createElement("td", { key: b.id, className: "px-1 py-1" }, verfuegbar ? (React.createElement(PreisInput, { value: getPreis(`blk_${khOpt}_${b.id}`), onChange: (v) => setPreis(`blk_${khOpt}_${b.id}`, v), className: "w-full border border-[#D8D4C8] rounded px-1 py-1 text-[11px] font-['IBM_Plex_Mono'] outline-none focus:border-[#E8963B]" })) : (React.createElement("span", { className: "block text-center text-[#D8D4C8]" }, "\u2014"))));
                                         }))))))),
                             React.createElement("p", { className: "text-[10.5px] text-[#8A8F98] -mt-2 mb-4" }, "\u201E\u2014\" = laut heroal Katalog f\u00FCr diese Kombination nicht vorgesehen. \u2605 = aktuell im Konfigurator gew\u00E4hlte Kastenh\u00F6he."),
                             React.createElement("p", { className: "text-[10.5px] uppercase tracking-wide text-[#5B6472] font-medium mb-2" }, "Mehrteilige Elemente (heroal S. 226\u2013233)"),
@@ -2481,14 +2538,13 @@ function RollladenKonfigurator({ onZurueck, editRequest, onEditConsumed, default
                                 React.createElement(Num, { label: "Gurtleitrolle Fensterdurchf\u00FChrung", value: getPreis("gurtleitrolle_fenster"), onChange: (v) => setPreis("gurtleitrolle_fenster", v), unit: "\u20AC/Stk", min: 0 }),
                                 React.createElement(Num, { label: "Gurtscheibe (nur bei Gurt)", value: getPreis("gurtscheibe"), onChange: (v) => setPreis("gurtscheibe", v), unit: "\u20AC/Stk", min: 0 })),
                             React.createElement("p", { className: "text-[10.5px] uppercase tracking-wide text-[#5B6472] font-medium mb-2" }, "Motor-Bedienung \u2014 Preis je Drehmoment-Klasse, getrennt nach Wellen-\u00D8 und Schalter/Funk"),
-                            React.createElement("p", { className: "text-[10.5px] text-[#8A8F98] mb-2" }, "Die Nm-Klasse wird aus Behanggewicht, Wellendurchmesser und Elementh\u00F6he automatisch anhand der offiziellen Somfy-/Elero-Zugkrafttabelle berechnet \u2014 hier nur den Preis je Klasse eintragen, die du wirklich brauchst. Somfy: Ilmo 40 WT / Ilmo 3 WT = Schalter (verdrahtet), Oximo 40 io / RS100 io = Funk."),
-                            React.createElement("p", { className: "text-[10.5px] font-medium text-[#5B6472] mb-1" }, "Welle \u00D840mm \u2014 Somfy Ilmo 40 WT / Oximo 40 io, Elero RolTop S"),
-                            motorTabelle("40", ELERO_NM_S, SOMFY_NM_40),
-                            React.createElement("p", { className: "text-[10.5px] font-medium text-[#5B6472] mb-1 mt-1" }, "Welle \u00D860mm \u2014 Somfy Ilmo 3 WT / RS100 io, Elero RolTop M"),
-                            motorTabelle("60", ELERO_NM_M, SOMFY_NM_60),
+                            React.createElement("p", { className: "text-[10.5px] text-[#8A8F98] mb-2" }, "Die Nm-Klasse wird aus Behanggewicht, Wellendurchmesser und Elementh\u00F6he automatisch anhand der offiziellen Somfy-Zugkrafttabelle berechnet \u2014 hier nur den Preis je Klasse eintragen, die du wirklich brauchst. Somfy: Ilmo 40 WT / Ilmo 3 WT = Schalter (verdrahtet), Oximo 40 io / RS100 io = Funk."),
+                            React.createElement("p", { className: "text-[10.5px] font-medium text-[#5B6472] mb-1" }, "Welle \u00D840mm \u2014 Somfy Ilmo 40 WT / Oximo 40 io"),
+                            motorTabelle("40", [], SOMFY_NM_40),
+                            React.createElement("p", { className: "text-[10.5px] font-medium text-[#5B6472] mb-1 mt-1" }, "Welle \u00D860mm \u2014 Somfy Ilmo 3 WT / RS100 io"),
+                            motorTabelle("60", [], SOMFY_NM_60),
                             React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4" },
                                 React.createElement(Num, { label: "Motorlager Somfy (nur bei Motor)", value: getPreis("motorlager_somfy"), onChange: (v) => setPreis("motorlager_somfy", v), unit: "\u20AC/Stk", min: 0 }),
-                                React.createElement(Num, { label: "Motorlager Elero (nur bei Motor)", value: getPreis("motorlager_elero"), onChange: (v) => setPreis("motorlager_elero", v), unit: "\u20AC/Stk", min: 0 }),
                                 React.createElement(Num, { label: "Gegenlager / Kugellager Art. 623 (1 Stk Motor, 2 Stk Gurt/Kurbel)", value: getPreis("gegenlager"), onChange: (v) => setPreis("gegenlager", v), unit: "\u20AC/Stk", min: 0 })),
                             React.createElement("p", { className: "text-[10.5px] uppercase tracking-wide text-[#5B6472] font-medium mb-2" }, "Walzenkapsel & Abweisblech"),
                             React.createElement("p", { className: "text-[10.5px] text-[#8A8F98] mb-2" }, "Walzenkapsel: 1 Stk bei Motor, 2 Stk bei Gurt/Kurbel (je Kastensegment). Abweisblech: immer 2 Stk (je Kastensegment)."),
@@ -3045,7 +3101,7 @@ function etikettenMasseFuer(produktKey, item) {
         case "positionsliste_v2": // Rollladen
             return { breite: item.breite, hoehe: item.hoehe, falz: "" };
         case "spannrahmen_liste_v1": // Spannrahmen
-            return { breite: item.rahmenbreite, hoehe: item.rahmenhoehe, falz: (() => { const f = (_a = item.config) === null || _a === void 0 ? void 0 : _a.falzmass; return typeof f === "number" ? f + 4 : f; })() };
+            return { breite: item.rahmenbreite, hoehe: item.rahmenhoehe, falz: (() => { const f = (_a = item.config) === null || _a === void 0 ? void 0 : _a.falzmass; return f; })() };
         case "drehtuer_liste_v1": // Drehtür
         case "schiebetuer_liste_v1": // Schiebetür
         case "lichtschacht_liste_v1": // Lichtschachtabdeckung
@@ -3060,7 +3116,7 @@ function etikettenMasseFuer(produktKey, item) {
 // (Bürsten, Griffleiste, Laufschiene, Anschlag, Hakenversatz ...). Alles stammt aus dem gespeicherten
 // Positions-Objekt, es wird nichts neu berechnet.
 // ESF heißt jetzt SE13F — ältere gespeicherte Positionen tragen noch den alten Namen im Text.
-function se13fName(t) { return String(t == null ? "" : t).replace(/\bESF\b/g, "SE13F"); }
+function se13fName(t) { return String(t == null ? "" : t).replace(/\bESF\b/g, "SE13F").replace(/Falzmaß inkl\. 4 mm Zugabe: [\d.,]+ mm \(([\d.,]+) \+ 4\)/g, "Falzmaß: $1 mm"); }
 function etikettenDetailFuer(produktKey, item) {
     const c = item.config || {};
     const zusatz = [];
@@ -3078,7 +3134,7 @@ function etikettenDetailFuer(produktKey, item) {
             { const fb = Number(item.fluegelbreite), dtTyp = c.ausfuehrungTyp;
               if (c.griffleisteVerbaut) zusatz.push("Griffleiste" + (fb > 0 && (dtTyp === "dt3" || dtTyp === "dt4") ? " " + Math.round(fb - 70) : "") + (c.griffleistePosition === "mass" ? ` (UK–Mitte ${c.griffleisteMass != null ? c.griffleisteMass : "?"})` : " mittig"));
               if (fb > 0 && (dtTyp === "dt3" || dtTyp === "dt4")) { zusatz.push("Teilsprosse " + Math.round(fb - 70)); zusatz.push("Trittschutzblech " + Math.round(fb - 44)); } }
-            if (item.fluegelbreite != null) zusatz.push(`Flügel ${Number(Number(item.fluegelbreite).toFixed(1))} × ${Number(Number(item.fluegelhoehe).toFixed(1))}`);
+            if (item.fluegelbreite != null) zusatz.push(`Flügel ${Math.round(Number(item.fluegelbreite))} × ${Math.round(Number(item.fluegelhoehe))}`);
             break;
         case "schiebetuer_liste_v1":
             ausfuehrung = kurz(item.ausfuehrungLabel);
@@ -3086,7 +3142,7 @@ function etikettenDetailFuer(produktKey, item) {
             if (c.laufschienenLaenge) zusatz.push(`Laufschiene ${c.laufschienenLaenge}`);
             (c.buersten || []).forEach((b) => zusatz.push(buerstenText(b, item.fluegelbreite, item.fluegelhoehe).replace(" (Ansicht von innen)", " (v. innen)")));
             if (c.griffleisteVerbaut) zusatz.push("Griffleiste" + (c.griffleistePosition === "mass" ? ` (UK–Mitte ${c.griffleisteMass != null ? c.griffleisteMass : "?"})` : " mittig"));
-            if (item.fluegelbreite != null) zusatz.push(`Flügel ${Number(Number(item.fluegelbreite).toFixed(1))} × ${Number(Number(item.fluegelhoehe).toFixed(1))}`);
+            if (item.fluegelbreite != null) zusatz.push(`Flügel ${Math.round(Number(item.fluegelbreite))} × ${Math.round(Number(item.fluegelhoehe))}`);
             break;
         case "lichtschacht_liste_v1":
             ausfuehrung = kurz(item.ausfuehrungLabel);
@@ -3204,7 +3260,7 @@ function schnittTeileFuer(produktKey, item) {
     const teile = [];
     const add = (artNr, bez, laenge, anzahl, quelle, preisKey, seite) => {
         if (!(laenge > 0) || !(anzahl > 0)) return;
-        teile.push({ artNr: String(artNr), bez, laenge: Math.round(laenge * 10) / 10, anzahl: anzahl * menge, farbe, quelle, preisKey, position: item.position || "—", seite, proStk: anzahl, menge, teilName: (/^Laufschiene/.test(bez) ? bez : /^(zarge)/.test(preisKey || "") ? "Zarge" : /^fluegel/.test(preisKey || "") ? "Flügel" : /^profil/.test(preisKey || "") ? "Rahmen" : /^quersprosse/.test(preisKey || "") ? "Teilsprosse" : /^griffleiste/.test(preisKey || "") ? "Griffleiste" : /^schwelle/.test(preisKey || "") ? "Schwelle" : /buerstenprofil/.test(preisKey || "") ? "Bürstenprofil" : bez), gehrung: !/Querprofil|Teilsprosse|Quersprosse|Griffleiste|Bürstenprofil|Schwellen|Laufschiene/i.test(bez) });
+        teile.push({ artNr: String(artNr), bez, laenge: Math.round(laenge), anzahl: anzahl * menge, farbe, quelle, preisKey, position: item.position || "—", seite, proStk: anzahl, menge, teilName: (/^Laufschiene/.test(bez) ? bez : /^(zarge)/.test(preisKey || "") ? "Zarge" : /^fluegel/.test(preisKey || "") ? "Flügel" : /^profil/.test(preisKey || "") ? "Rahmen" : /^quersprosse/.test(preisKey || "") ? "Teilsprosse" : /^griffleiste/.test(preisKey || "") ? "Griffleiste" : /^schwelle/.test(preisKey || "") ? "Schwelle" : /buerstenprofil/.test(preisKey || "") ? "Bürstenprofil" : bez), gehrung: !/Querprofil|Teilsprosse|Quersprosse|Griffleiste|Bürstenprofil|Schwellen|Laufschiene/i.test(bez) });
     };
     if (produktKey === "spannrahmen_liste_v1") {
         const prof = SPANNRAHMEN_PROFILE.find((p) => p.id === c.profilTyp) || SPANNRAHMEN_PROFILE[0];
@@ -3394,7 +3450,7 @@ function schnittZusatzteile(positionen) {
         const c = p.item.config || {};
         const o = DREHTUER_AUSFUEHRUNG.find((a) => a.id === c.ausfuehrungTyp);
         if (!o || !o.teilsprosse || !(p.item.fluegelbreite > 0)) return;
-        out.push({ pos: "Pos. " + (p.posNr || (100 + idx * 10)), name: "Trittschutzblech", laenge: Math.round((p.item.fluegelbreite - 44) * 10) / 10, anzahl: p.item.menge || 1 });
+        out.push({ pos: "Pos. " + (p.posNr || (100 + idx * 10)), name: "Trittschutzblech", laenge: Math.round(p.item.fluegelbreite - 44), anzahl: p.item.menge || 1 });
     });
     return out;
 }
@@ -3491,7 +3547,7 @@ function schnittHtml(kunde, ergebnis, stange, kerf, preise, istDruck, gehr, ansi
                     const stepVorher = vorher;
                     vorher = nachher;
                     if (!items.length) return;
-                    const lk = Math.round(l * 10) / 10;
+                    const lk = Math.round(l);
                     (proLaenge[lk] = proLaenge[lk] || []).push({ g, bar: namen[bi], istRest: st.istRest, erster: li === 0, vorher: stepVorher, nachher, naechste, items });
                 });
             });
@@ -4157,8 +4213,8 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     const [hakenversatzAktiv, setHakenversatzAktiv] = useState(false);
     const [xMass, setXMass] = useState(0); // X-Maß (Hakenversatz): Oberkante Regenschiene bis Unterkante Profil, ein einzelnes Maß
     const [buersten, setBuersten] = useState([]); // Liste der Bürsten dieser Position (siehe BUERSTEN_SEITEN)
-    const [heroalNr, setHeroalNr] = useState("44");
-    const [customRal, setCustomRal] = useState("7016");
+    const [heroalNr, setHeroalNr] = useState("39");
+    const [customRal, setCustomRal] = useState("9005");
     const [kunde, setKunde] = useState(defaultKunde || "");
     const [menge, setMenge] = useState(1);
     const [positionEingabe, setPositionEingabe] = useState("");
@@ -4183,8 +4239,8 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     const kundeWechsel = (name) => {
         zuruecksetzen();
         setBefestigungTyp("klemmwinkel1");
-        setHeroalNr("44");
-        setCustomRal("7016");
+        setHeroalNr("39");
+        setCustomRal("9005");
         setKunde(name);
     };
     const ladeZumBearbeiten = (item) => {
@@ -4202,8 +4258,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
         // Altbestand: früher zwei Felder (oben/unten) bzw. noch früher ein Feld "hakenversatz" — bei alten Positionen Summe übernehmen
         setXMass(c.xMass != null ? c.xMass : ((c.zMassOben || 0) + (c.zMassUnten || 0) + (c.zMassOben == null && c.zMassUnten == null && c.hakenversatz != null ? c.hakenversatz : 0)));
         setBuersten(Array.isArray(c.buersten) ? c.buersten.map((b) => (Object.assign(Object.assign({}, neueBuerste()), b))) : []);
-        setHeroalNr((_f = c.heroalNr) !== null && _f !== void 0 ? _f : "44");
-        setCustomRal((_g = c.customRal) !== null && _g !== void 0 ? _g : "7016");
+        { const [fn, fr] = normalisiereFarbe(c.heroalNr, c.customRal, "9005"); setHeroalNr(fn); setCustomRal(fr); }
         setMenge((_h = item.menge) !== null && _h !== void 0 ? _h : 1);
         setPositionEingabe(item.position || "");
         setKunde(item.kunde === "—" ? "" : item.kunde);
@@ -4224,7 +4279,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     // useState(hakenversatzAktiv)) — beeinflusst NICHT rahmenhoehe/Gewebefläche/Preis.
     const effektiveLichteHoehe = hakenversatzAktiv && lichteHoehe !== null ? lichteHoehe - xMass : null;
     const hakenmass = falzmass + 2; // Hakenmaß = Falzmaß + 2mm
-    const falzmassProd = falzmass + 4; // Falzmaß inkl. 4 mm Zugabe — dieser Wert steht in Produktion/Positionsliste/Etikett
+    const falzmassProd = falzmass; // Falzmaß: es steht nur der eingetragene Wert (keine Zugabe) in Produktion/Positionstext/Etikett
     const einhaengewinkelObj = findEinhaengewinkel(hakenmass);
     const gewebeObj = GEWEBE_TYPEN.find((g) => g.id === gewebeTyp) || GEWEBE_TYPEN[0];
     const befestigungObj = BEFESTIGUNG_TYPEN.find((b) => b.id === befestigungTyp) || BEFESTIGUNG_TYPEN[0];
@@ -4265,7 +4320,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
         `Rahmenmaß: ${rahmenbreite} × ${rahmenhoehe} mm`,
         `Montageart: ${befestigungObj.label}`,
         `Profil: ${profilObj.label}`,
-        `Falzmaß inkl. 4 mm Zugabe: ${falzmassProd} mm (${falzmass} + 4) → Einhängewinkel Art. ${einhaengewinkelObj === null || einhaengewinkelObj === void 0 ? void 0 : einhaengewinkelObj.artNr} (4 Stk)`,
+        `Falzmaß: ${falzmass} mm → Einhängewinkel Art. ${einhaengewinkelObj === null || einhaengewinkelObj === void 0 ? void 0 : einhaengewinkelObj.artNr} (4 Stk)`,
         ...(hakenversatzAktiv ? [`⚠ Hakenversatz Höhe: X-Maß ${xMass} mm → Lichte Höhe ${lichteHoehe} mm − ${xMass} mm = ${effektiveLichteHoehe} mm`] : []),
         ...buersten.map((b) => buerstenText(b, rahmenbreite, rahmenhoehe)),
         `Farbe: ${displayLabel}`,
@@ -4377,7 +4432,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                         React.createElement("span", { className: "w-8 h-8 rounded-md border border-[#D8D4C8] shrink-0", style: { background: displayHex } }),
                         React.createElement("span", { className: "flex-1 text-left" },
                             React.createElement("span", { className: "block text-[14px] text-[#1B1F24]" }, displayLabel),
-                            React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "heroal Farb\u00FCbersicht \u2014 zum \u00C4ndern tippen")),
+                            React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "RAL Farbe \u2014 zum \u00C4ndern tippen")),
                         React.createElement(Palette, { size: 16, className: "text-[#8A8F98]" }))))),
             tab === "konfiguration" && (React.createElement("div", { className: "border-t border-[#E2DFD3] pt-4 flex flex-col sm:flex-row items-stretch sm:items-end gap-3" },
                 React.createElement("label", { className: "flex flex-col gap-1 flex-1" },
@@ -4403,11 +4458,11 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                             " ",
                             React.createElement("span", { className: "text-[12px] text-[#8A8F98]" }, "mm"))),
                     React.createElement("div", { className: "border border-[#E2DFD3] rounded-lg bg-white px-3.5 py-2.5" },
-                        React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium" }, "Falzma\u00DF inkl. 4 mm Zugabe"),
+                        React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium" }, "Falzma\u00DF"),
                         React.createElement("div", { className: "text-[19px] font-['IBM_Plex_Mono'] text-[#1B1F24] mt-0.5" },
                             falzmassProd,
                             " ",
-                            React.createElement("span", { className: "text-[12px] text-[#8A8F98]" }, "mm (" + falzmass + " + 4)"))),
+                            React.createElement("span", { className: "text-[12px] text-[#8A8F98]" }, "mm"))),
                     React.createElement("div", { className: "border border-[#E2DFD3] rounded-lg bg-white px-3.5 py-2.5" },
                         React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium" }, "Profilumfang"),
                         React.createElement("div", { className: "text-[19px] font-['IBM_Plex_Mono'] text-[#1B1F24] mt-0.5" },
@@ -4448,7 +4503,7 @@ function SpannrahmenKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                         ["Rahmenbreite", `${rahmenbreite} mm`], ["Rahmenhöhe", `${rahmenhoehe} mm`],
                         ["Profilumfang", `${umfangM.toFixed(2)} lfm`], ["Gewebefläche", `${gewebeflaecheM2.toFixed(2)} m²`],
                         ["Gewebe", `${gewebeObj.label} (${gewebeObj.farbe})`], ["Farbe Rahmen", displayLabel],
-                        ["Falzmaß inkl. 4 mm Zugabe", `${falzmassProd} mm (${falzmass} + 4)`], ["Einhängewinkel", `Art. ${einhaengewinkelObj === null || einhaengewinkelObj === void 0 ? void 0 : einhaengewinkelObj.artNr}, 4 Stk`],
+                        ["Falzmaß", `${falzmass} mm`], ["Einhängewinkel", `Art. ${einhaengewinkelObj === null || einhaengewinkelObj === void 0 ? void 0 : einhaengewinkelObj.artNr}, 4 Stk`],
                         ...(hakenversatzAktiv ? [["⚠ Hakenversatz Höhe", `X-Maß ${xMass} mm → ${lichteHoehe} mm − ${xMass} mm = ${effektiveLichteHoehe} mm`]] : []),
                         ...buersten.map((b, i) => ["Bürste " + (i + 1), buerstenText(b, rahmenbreite, rahmenhoehe).replace(/^Bürste /, "")]),
                         ...(profilObj.schiebeverriegelung ? [["Schiebeverriegelung", "Art. 11845, 2 Stk"]] : []),
@@ -4778,8 +4833,8 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
     const [ausfuehrungTyp, setAusfuehrungTyp] = useState("dt3");
     const [gewebeTyp, setGewebeTyp] = useState("light"); // Standard-Gewebe: IS Light
     const [anschlag, setAnschlag] = useState("links"); // Türanschlag, rein informativ für den Positionstext
-    const [heroalNr, setHeroalNr] = useState("44");
-    const [customRal, setCustomRal] = useState("7016");
+    const [heroalNr, setHeroalNr] = useState("39");
+    const [customRal, setCustomRal] = useState("9005");
     const [kunde, setKunde] = useState(defaultKunde || "");
     const [menge, setMenge] = useState(1);
     const [positionEingabe, setPositionEingabe] = useState("");
@@ -4806,8 +4861,8 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
     // Konfiguration inkl. Farbe zurückgesetzt, damit nichts vom vorherigen Kunden mit hinüber genommen wird.
     const kundeWechsel = (name) => {
         zuruecksetzen();
-        setHeroalNr("44");
-        setCustomRal("7016");
+        setHeroalNr("39");
+        setCustomRal("9005");
         setKunde(name);
     };
     const ladeZumBearbeiten = (item) => {
@@ -4818,8 +4873,7 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
         setAusfuehrungTyp((_c = c.ausfuehrungTyp) !== null && _c !== void 0 ? _c : "dt3");
         setGewebeTyp((_d = c.gewebeTyp) !== null && _d !== void 0 ? _d : "classic");
         setAnschlag((_e = item.anschlag) !== null && _e !== void 0 ? _e : "links");
-        setHeroalNr((_f = c.heroalNr) !== null && _f !== void 0 ? _f : "44");
-        setCustomRal((_g = c.customRal) !== null && _g !== void 0 ? _g : "7016");
+        { const [fn, fr] = normalisiereFarbe(c.heroalNr, c.customRal, "9005"); setHeroalNr(fn); setCustomRal(fr); }
         setMenge((_h = item.menge) !== null && _h !== void 0 ? _h : 1);
         setPositionEingabe(item.position || "");
         setGriffleisteVerbaut((_i = c.griffleisteVerbaut) !== null && _i !== void 0 ? _i : false);
@@ -5027,7 +5081,7 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
                         React.createElement("span", { className: "w-8 h-8 rounded-md border border-[#D8D4C8] shrink-0", style: { background: displayHex } }),
                         React.createElement("span", { className: "flex-1 text-left" },
                             React.createElement("span", { className: "block text-[14px] text-[#1B1F24]" }, displayLabel),
-                            React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "heroal Farb\u00FCbersicht \u2014 zum \u00C4ndern tippen")),
+                            React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "RAL Farbe \u2014 zum \u00C4ndern tippen")),
                         React.createElement(Palette, { size: 16, className: "text-[#8A8F98]" }))))),
             tab === "konfiguration" && (React.createElement("div", { className: "border-t border-[#E2DFD3] pt-4 flex flex-col sm:flex-row items-stretch sm:items-end gap-3" },
                 React.createElement("label", { className: "flex flex-col gap-1 flex-1" },
@@ -5055,13 +5109,13 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
                     React.createElement("div", { className: "border-2 border-[#E8963B] rounded-lg bg-[#FFF8EF] px-3.5 py-2.5" },
                         React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium" }, "Fl\u00FCgelbreite"),
                         React.createElement("div", { className: "text-[19px] font-['IBM_Plex_Mono'] text-[#B96A16] font-semibold mt-0.5" },
-                            fluegelbreite.toFixed(1),
+                            Math.round(fluegelbreite),
                             " ",
                             React.createElement("span", { className: "text-[12px] text-[#8A8F98]" }, "mm"))),
                     React.createElement("div", { className: "border-2 border-[#E8963B] rounded-lg bg-[#FFF8EF] px-3.5 py-2.5" },
                         React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium" }, "Fl\u00FCgelh\u00F6he"),
                         React.createElement("div", { className: "text-[19px] font-['IBM_Plex_Mono'] text-[#B96A16] font-semibold mt-0.5" },
-                            fluegelhoehe.toFixed(1),
+                            Math.round(fluegelhoehe),
                             " ",
                             React.createElement("span", { className: "text-[12px] text-[#8A8F98]" }, "mm"))),
                     ausfuehrungObj.griffleisteOptional && griffleisteVerbaut && (React.createElement("div", { className: "border-2 border-[#E8963B] rounded-lg bg-[#FFF8EF] px-3.5 py-2.5" },
@@ -5071,7 +5125,7 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
                             " ",
                             React.createElement("span", { className: "text-[12px] text-[#8A8F98]" }, "mm")),
                         React.createElement("div", { className: "text-[10px] text-[#8A8F98] mt-0.5" },
-                            `Rechenweg: Fl\u00FCgelbreite ${fluegelbreite.toFixed(1)} \u2212 70 = ${griffleisteLaengeMm.toFixed(1)} mm \u00B7 `,
+                            `Rechenweg: Fl\u00FCgelbreite ${Math.round(fluegelbreite)} \u2212 70 = ${Math.round(griffleisteLaengeMm)} mm \u00B7 `,
                             "Art. 12931 \u00B7 Position: ",
                             griffleistePosition === "mittig" ? "mittig" : `UK Rahmen\u2013Mitte = ${griffleisteMass !== null && griffleisteMass !== void 0 ? griffleisteMass : "?"} mm`))),
                     ausfuehrungObj.griffleisteOptional && !griffleisteVerbaut && (React.createElement("div", { className: "border border-dashed border-[#D8D4C8] rounded-lg bg-white px-3.5 py-2.5" },
@@ -5083,14 +5137,14 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
                             trittschutzblechLaengeMm.toFixed(0),
                             " ",
                             React.createElement("span", { className: "text-[12px] text-[#8A8F98]" }, "mm")),
-                        React.createElement("div", { className: "text-[10px] text-[#8A8F98] mt-0.5" }, `Rechenweg: Fl\u00FCgelbreite ${fluegelbreite.toFixed(1)} \u2212 44 = ${trittschutzblechLaengeMm.toFixed(1)} mm`))),
+                        React.createElement("div", { className: "text-[10px] text-[#8A8F98] mt-0.5" }, `Rechenweg: Fl\u00FCgelbreite ${Math.round(fluegelbreite)} \u2212 44 = ${Math.round(trittschutzblechLaengeMm)} mm`))),
                     ausfuehrungObj.teilsprosse && (React.createElement("div", { className: "border-2 border-[#E8963B] rounded-lg bg-[#FFF8EF] px-3.5 py-2.5" },
                         React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium" }, "Teilsprosse (Art. 12930)"),
                         React.createElement("div", { className: "text-[19px] font-['IBM_Plex_Mono'] text-[#B96A16] font-semibold mt-0.5" },
                             querprofilLaengeMm.toFixed(0),
                             " ",
                             React.createElement("span", { className: "text-[12px] text-[#8A8F98]" }, "mm")),
-                        React.createElement("div", { className: "text-[10px] text-[#8A8F98] mt-0.5" }, `Rechenweg: Fl\u00FCgelbreite ${fluegelbreite.toFixed(1)} \u2212 70 = ${querprofilLaengeMm.toFixed(1)} mm`))),
+                        React.createElement("div", { className: "text-[10px] text-[#8A8F98] mt-0.5" }, `Rechenweg: Fl\u00FCgelbreite ${Math.round(fluegelbreite)} \u2212 70 = ${Math.round(querprofilLaengeMm)} mm`))),
                     ausfuehrungObj.dt3Zusatz && (React.createElement("div", { className: "border-2 border-[#E8963B] rounded-lg bg-[#FFF8EF] px-3.5 py-2.5" },
                         React.createElement("div", { className: "text-[10.5px] uppercase tracking-wide text-[#8A8F98] font-medium" }, "B\u00FCrstenprofil unten"),
                         React.createElement("div", { className: "text-[19px] font-['IBM_Plex_Mono'] text-[#B96A16] font-semibold mt-0.5" },
@@ -5143,7 +5197,7 @@ function DrehtuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultK
                         [ausfuehrungObj.breiteBasis === "mass" ? "Maß B" : "Lichte Breite", `${lichteBreite} mm`],
                         [ausfuehrungObj.hoeheBasis === "mass" ? "Maß H" : "Lichte Höhe", `${lichteHoehe} mm`],
                         ["Rahmenbreite (Zarge)", `${rahmenbreite} mm`, true], ["Rahmenhöhe (Zarge)", `${rahmenhoehe} mm`, true],
-                        ["Flügelbreite", `${fluegelbreite.toFixed(1)} mm`, true], ["Flügelhöhe", `${fluegelhoehe.toFixed(1)} mm`, true],
+                        ["Flügelbreite", `${Math.round(fluegelbreite)} mm`, true], ["Flügelhöhe", `${Math.round(fluegelhoehe)} mm`, true],
                         ...(ausfuehrungObj.griffleisteOptional && griffleisteVerbaut ? [["Griffleiste (Art. 12931)", `${griffleisteLaengeMm.toFixed(0)} mm — Position: ${griffleistePosition === "mittig" ? "mittig" : `UK Rahmen–Mitte = ${griffleisteMass !== null && griffleisteMass !== void 0 ? griffleisteMass : "?"} mm`}`, true]] : []),
                         ...(ausfuehrungObj.teilsprosse ? [
                             ["Trittschutzblech", `${trittschutzblechLaengeMm.toFixed(0)} mm`, true],
@@ -5555,8 +5609,8 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     const [griffleisteVerbaut, setGriffleisteVerbaut] = useState(false);
     const [griffleistePosition, setGriffleistePosition] = useState("mittig");
     const [griffleisteMass, setGriffleisteMass] = useState(null);
-    const [heroalNr, setHeroalNr] = useState("44");
-    const [customRal, setCustomRal] = useState("7016");
+    const [heroalNr, setHeroalNr] = useState("39");
+    const [customRal, setCustomRal] = useState("9005");
     const [kunde, setKunde] = useState(defaultKunde || "");
     const [menge, setMenge] = useState(1);
     const [positionEingabe, setPositionEingabe] = useState("");
@@ -5582,8 +5636,8 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     // Konfiguration inkl. Farbe zurückgesetzt, damit nichts vom vorherigen Kunden mit hinüber genommen wird.
     const kundeWechsel = (name) => {
         zuruecksetzen();
-        setHeroalNr("44");
-        setCustomRal("7016");
+        setHeroalNr("39");
+        setCustomRal("9005");
         setKunde(name);
     };
     const ladeZumBearbeiten = (item) => {
@@ -5599,8 +5653,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
         setGriffleisteVerbaut(!!c.griffleisteVerbaut);
         setGriffleistePosition(c.griffleistePosition != null ? c.griffleistePosition : "mittig");
         setGriffleisteMass(c.griffleisteMass != null ? c.griffleisteMass : null);
-        setHeroalNr((_f = c.heroalNr) !== null && _f !== void 0 ? _f : "44");
-        setCustomRal((_g = c.customRal) !== null && _g !== void 0 ? _g : "7016");
+        { const [fn, fr] = normalisiereFarbe(c.heroalNr, c.customRal, "9005"); setHeroalNr(fn); setCustomRal(fr); }
         setMenge((_h = item.menge) !== null && _h !== void 0 ? _h : 1);
         setPositionEingabe(item.position || "");
         setKunde(item.kunde === "—" ? "" : item.kunde);
@@ -5626,7 +5679,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     // Bei der Schiebetür wird das Rahmenmaß direkt angegeben (nicht aus Lichtem Maß abgeleitet) — der/die
     // Flügel (bewegliche Elemente) werden davon abgeleitet: Flügelbreite = (Rahmenbreite - Abzug) / Anzahl.
     const fluegelhoehe = (rahmenhoehe || 0) + ausfuehrungObj.zuschlagFluegelhoehe;
-    const fluegelbreite = ((rahmenbreite || 0) - ausfuehrungObj.breiteAbzugGesamt) / ausfuehrungObj.fluegelAnzahl;
+    const fluegelbreite = Math.round(((rahmenbreite || 0) - ausfuehrungObj.breiteAbzugGesamt) / ausfuehrungObj.fluegelAnzahl); // ganze mm (Säge)
     const zargeUmfangM = (2 * (rahmenbreite || 0) + 2 * (rahmenhoehe || 0)) / 1000;
     const gewebeflaecheM2 = (fluegelbreite / 1000) * (fluegelhoehe / 1000) * ausfuehrungObj.fluegelAnzahl;
     // --- Kalkulation ---
@@ -5662,7 +5715,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
     const margeEuro = verkaufNetto - interneKosten;
     const positionstext = [
         `Rahmenbreite: ${rahmenbreite !== null && rahmenbreite !== void 0 ? rahmenbreite : "?"} mm, Rahmenhöhe: ${rahmenhoehe !== null && rahmenhoehe !== void 0 ? rahmenhoehe : "?"} mm`,
-        `Flügelmaß: ${fluegelbreite.toFixed(1)} × ${fluegelhoehe} mm (${ausfuehrungObj.fluegelAnzahl}× Flügel)`,
+        `Flügelmaß: ${Math.round(fluegelbreite)} × ${fluegelhoehe} mm (${ausfuehrungObj.fluegelAnzahl}× Flügel)`,
         `Ausführung: ${ausfuehrungObj.label} (heroal Katalog S. ${ausfuehrungObj.seite})`,
         `Laufrichtung: ${laufrichtung === "links" ? "Links" : "Rechts"}`,
         ...(laufschienenLaenge ? [`Laufschienenlänge: ${laufschienenLaenge} mm`] : []),
@@ -5777,7 +5830,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                         React.createElement("span", { className: "w-8 h-8 rounded-md border border-[#D8D4C8] shrink-0", style: { background: displayHex } }),
                         React.createElement("span", { className: "flex-1 text-left" },
                             React.createElement("span", { className: "block text-[14px] text-[#1B1F24]" }, displayLabel),
-                            React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "heroal Farb\u00FCbersicht \u2014 zum \u00C4ndern tippen")),
+                            React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "RAL Farbe \u2014 zum \u00C4ndern tippen")),
                         React.createElement(Palette, { size: 16, className: "text-[#8A8F98]" }))))),
             tab === "konfiguration" && (React.createElement("div", { className: "border-t border-[#E2DFD3] pt-4 flex flex-col sm:flex-row items-stretch sm:items-end gap-3" },
                 React.createElement("label", { className: "flex flex-col gap-1 flex-1" },
@@ -5804,7 +5857,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                             ausfuehrungObj.fluegelAnzahl,
                             "\u00D7)"),
                         React.createElement("div", { className: "text-[19px] font-['IBM_Plex_Mono'] text-[#1B1F24] mt-0.5" },
-                            fluegelbreite.toFixed(1),
+                            Math.round(fluegelbreite),
                             " \u00D7 ",
                             fluegelhoehe,
                             " ",
@@ -5854,7 +5907,7 @@ function SchiebetuerKonfigurator({ onZurueck, editRequest, onEditConsumed, defau
                 React.createElement("button", { onClick: () => druckeUebersicht("Schiebetür — " + ausfuehrungObj.label, kunde, [
                         ["Ausführung", `${ausfuehrungObj.label} (S. ${ausfuehrungObj.seite})`],
                         ["Rahmenbreite", `${rahmenbreite} mm`], ["Rahmenhöhe", `${rahmenhoehe} mm`],
-                        [`Flügelbreite (je Flügel, ${ausfuehrungObj.fluegelAnzahl}×)`, `${fluegelbreite.toFixed(1)} mm`],
+                        [`Flügelbreite (je Flügel, ${ausfuehrungObj.fluegelAnzahl}×)`, `${Math.round(fluegelbreite)} mm`],
                         ["Flügelhöhe", `${fluegelhoehe} mm`],
                         ["Zarge", `${ausfuehrungObj.zargeLabel} (Art. ${ausfuehrungObj.zargeArtNr})`],
                         ["Flügelprofil", `${ausfuehrungObj.fluegelLabel} (Art. ${ausfuehrungObj.fluegelArtNr})`],
@@ -6782,8 +6835,8 @@ function KisKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultKunde,
     const [mechanikTyp, setMechanikTyp] = useState("bremsmechanik");
     const [fuehrungsabschluss, setFuehrungsabschluss] = useState(false);
     const [beweglicherEinsatz, setBeweglicherEinsatz] = useState(false);
-    const [heroalNr, setHeroalNr] = useState("44");
-    const [customRal, setCustomRal] = useState("7016");
+    const [heroalNr, setHeroalNr] = useState("39");
+    const [customRal, setCustomRal] = useState("9005");
     const [kunde, setKunde] = useState(defaultKunde || "");
     const [menge, setMenge] = useState(1);
     const [positionEingabe, setPositionEingabe] = useState("");
@@ -6804,8 +6857,8 @@ function KisKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultKunde,
     // Konfiguration inkl. Farbe zurückgesetzt, damit nichts vom vorherigen Kunden mit hinüber genommen wird.
     const kundeWechsel = (name) => {
         zuruecksetzen();
-        setHeroalNr("44");
-        setCustomRal("7016");
+        setHeroalNr("39");
+        setCustomRal("9005");
         setKunde(name);
     };
     const ladeZumBearbeiten = (item) => {
@@ -6816,8 +6869,7 @@ function KisKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultKunde,
         setMechanikTyp((_c = c.mechanikTyp) !== null && _c !== void 0 ? _c : "bremsmechanik");
         setFuehrungsabschluss((_d = c.fuehrungsabschluss) !== null && _d !== void 0 ? _d : false);
         setBeweglicherEinsatz((_e = c.beweglicherEinsatz) !== null && _e !== void 0 ? _e : false);
-        setHeroalNr((_f = c.heroalNr) !== null && _f !== void 0 ? _f : "44");
-        setCustomRal((_g = c.customRal) !== null && _g !== void 0 ? _g : "7016");
+        { const [fn, fr] = normalisiereFarbe(c.heroalNr, c.customRal, "9005"); setHeroalNr(fn); setCustomRal(fr); }
         setMenge((_h = item.menge) !== null && _h !== void 0 ? _h : 1);
         setPositionEingabe(item.position || "");
         setKunde(item.kunde === "—" ? "" : item.kunde);
@@ -6934,7 +6986,7 @@ function KisKonfigurator({ onZurueck, editRequest, onEditConsumed, defaultKunde,
                         React.createElement("span", { className: "w-8 h-8 rounded-md border border-[#D8D4C8] shrink-0", style: { background: displayHex } }),
                         React.createElement("span", { className: "flex-1 text-left" },
                             React.createElement("span", { className: "block text-[14px] text-[#1B1F24]" }, displayLabel),
-                            React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "heroal Farb\u00FCbersicht \u2014 zum \u00C4ndern tippen")),
+                            React.createElement("span", { className: "block text-[11px] text-[#8A8F98]" }, "RAL Farbe \u2014 zum \u00C4ndern tippen")),
                         React.createElement(Palette, { size: 16, className: "text-[#8A8F98]" }))))),
             tab === "konfiguration" && (React.createElement("div", { className: "border-t border-[#E2DFD3] pt-4 flex flex-col sm:flex-row items-stretch sm:items-end gap-3" },
                 React.createElement("label", { className: "flex flex-col gap-1 flex-1" },
@@ -7522,6 +7574,20 @@ const PRODUKTE = [
     { id: "kis", suche: "insektengitter rollo fliegengitter", label: "IS KIS", beschreibung: "Insektengitter Rollo (heroal IS Katalog S. 218-219)", verfuegbar: true },
     { id: "ersatzteile", suche: "ersatzteil einzelteil zubehör teile", label: "Ersatzteile", beschreibung: "Einzel- und Ersatzteile frei erfassen (Art.-Nr., Menge, Preis)", verfuegbar: true },
 ];
+// Positionstext im Warenkorb (Chef): an erster Stelle die Positionsnummer, danach die Fertigungsangaben
+function positionstextMitPos(p) {
+    const kopf = "Pos. " + (p.posNr || "") + (p.item.position ? " \u00B7 Info: " + p.item.position : "") + " \u2014 " + p.produktLabel;
+    return kopf + "\n" + ergaenzeDrehtuerText(p, p.item.positionstext || "\u2014");
+}
+function WarenkorbPositionstext({ p }) {
+    const [offen, setOffen] = useState(true);
+    const text = positionstextMitPos(p);
+    return React.createElement("div", { style: { flexBasis: "100%", width: "100%", background: "#F5F4EF", border: "1px solid #E2DFD3", borderRadius: "8px", padding: "8px 12px" } },
+        React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px" } },
+            React.createElement("button", { type: "button", onClick: () => setOffen(!offen), style: { border: "none", background: "none", cursor: "pointer", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.06em", color: "#5B6472", fontWeight: 600, padding: 0 } }, (offen ? "\u25BC " : "\u25B6 ") + "Positionstext"),
+            React.createElement("button", { type: "button", onClick: () => { var _a; return (_a = navigator.clipboard) === null || _a === void 0 ? void 0 : _a.writeText(text); }, style: { border: "1px solid #D8D4C8", background: "#fff", borderRadius: "6px", padding: "3px 10px", fontSize: "12px", cursor: "pointer", color: "#1B1F24" } }, "Kopieren")),
+        offen && React.createElement("pre", { style: { whiteSpace: "pre-wrap", margin: "6px 0 0", fontSize: "12px", lineHeight: 1.5, fontFamily: "IBM Plex Mono, monospace", color: "#1B1F24" } }, text));
+}
 function Hauptseite({ onSelect, onKunden, onEinstellungen, aktiverKunde, kundeDetails, onKundeSetzen, onKundeFertig, onBearbeiten }) {
     // Mini-Warenkorb: alle bereits angelegten Positionen des aktuellen Kunden, direkt auf der
     // Hauptseite sichtbar — ohne Umweg über die Kundenübersicht. Lädt neu bei jedem Kundenwechsel
@@ -7617,7 +7683,8 @@ function Hauptseite({ onSelect, onKunden, onEinstellungen, aktiverKunde, kundeDe
                             React.createElement("button", { onClick: () => { var _a; return onBearbeiten((_a = PRODUKT_LISTEN_KEYS.find((pl) => pl.key === p.produktKey)) === null || _a === void 0 ? void 0 : _a.produktRoute, p.item.id); }, className: "text-[#8A8F98] hover:text-[#1B1F24]", title: "Bearbeiten" },
                                 React.createElement(Pencil, { size: 14 })),
                             React.createElement("button", { onClick: () => warenkorbEntfernen(p.produktKey, p.item.id), className: "text-[#8A8F98] hover:text-[#C0392B]", title: "Entfernen" },
-                                React.createElement(X, { size: 14 }))))))),
+                                React.createElement(X, { size: 14 }))),
+                        window.__thIstChef && React.createElement(WarenkorbPositionstext, { p }))))),
                     React.createElement("div", { className: "flex flex-wrap justify-end items-center gap-3 pt-2 border-t border-[#E2DFD3]", style: { padding: "10px 12px", borderRadius: "8px", rowGap: "12px" } },
                         React.createElement("div", { className: "flex flex-wrap gap-2 mr-auto" },
                             React.createElement("button", { onClick: warenkorbProduktionDrucken, className: "flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D8D4C8] bg-white text-[#1B1F24] text-[12.5px] font-medium hover:border-[#E8963B] transition-colors" }, "Produktionsliste drucken"),
