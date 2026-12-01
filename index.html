@@ -116,7 +116,7 @@
      Neuaufbau von #app (bei jeder Datenänderung, siehe render()) nicht mit-zerstört wird
      und sein Zustand (offene Eingaben etc.) erhalten bleibt. Position/Größe werden per
      JS (syncKonfiguratorFrame) exakt an Kopfzeile/Seitennav angepasst. */
-  #konfigurator-frame { position: fixed; width: auto; height: auto; border: none; background: var(--card); z-index: 15; display: none; }
+  #konfigurator-frame { position: fixed; width: auto; height: auto; border: none; background: #F5F4EF; color-scheme: light; z-index: 15; display: none; }
 
   /* ---------- Topbar ---------- */
   .topbar {
@@ -523,6 +523,7 @@
 
   /* ---------- Print ---------- */
   #print-area { display: none; }
+  #konf-print { display: none; }
   @media print {
     /* Kein Rand auf Browser-Ebene — sonst blendet Safari/Chrome dort automatisch Seiten-URL,
        Datum und Seitenzahl ein. Der eigentliche Rand kommt stattdessen über das Padding von
@@ -532,6 +533,9 @@
        "visibility:hidden" — sonst bleibt ihre volle (oft sehr lange) Layout-Höhe erhalten und
        es entstehen zusätzliche, leere Seiten nach dem eigentlichen Ausdruck. */
     #app, #modal-root, #sig-fullscreen-root, #konfigurator-frame { display: none !important; }
+    /* Druck aus dem Konfigurator (Produktionsliste, Kundenauftrag, Etiketten, Schnittplan …): nur #konf-print zeigen. */
+    body.konf-printing > *:not(#konf-print) { display: none !important; }
+    body.konf-printing #konf-print { display: block !important; visibility: visible !important; background: #fff; }
     html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; }
     body * { visibility: hidden; }
     #print-area, #print-area * { visibility: visible; }
@@ -4764,7 +4768,40 @@
   }
 
   /* ---------------- print ---------------- */
+
+  /* Druck aus dem Konfigurator-iframe: Auf dem iPad druckt iframe.contentWindow.print() aus einem verschachtelten
+     iframe die GANZE App (und die blendet den Konfigurator beim Drucken aus -> leere Seite). Darum übergibt der
+     Konfigurator das fertige HTML hierher; es wird in einem Shadow-DOM (eigene Styles) eingesetzt und von der
+     obersten Seite gedruckt – wie die Berichte. */
+  window.thDruckeHtml = function (html) {
+    var doc = new DOMParser().parseFromString(html, "text/html");
+    var css = Array.prototype.map.call(doc.querySelectorAll("style"), function (st) { return st.textContent; }).join("\n").replace(/\bbody\b/g, ".pv");
+    // @page-Regeln (z. B. Etiketten 70x50 mm) wirken nur im Haupt-Dokument, nicht im Shadow-DOM -> dorthin übernehmen.
+    var seitenRegeln = (css.match(/@page\s*\{[^}]*\}/g) || []).join("\n");
+    var pageStyle = document.getElementById("konf-page-style");
+    if (pageStyle) pageStyle.remove();
+    if (seitenRegeln) { pageStyle = document.createElement("style"); pageStyle.id = "konf-page-style"; pageStyle.textContent = "@media print { " + seitenRegeln + " }"; document.head.appendChild(pageStyle); }
+    var host = document.getElementById("konf-print");
+    if (!host) { host = document.createElement("div"); host.id = "konf-print"; document.body.appendChild(host); }
+    var root = host.shadowRoot || host.attachShadow({ mode: "open" });
+    root.innerHTML = "<style>" + css + " .pv{background:#fff;color:#1B1F24;} img{max-width:100%;}</style><div class=\"pv\">" + doc.body.innerHTML + "</div>";
+    var imgs = Array.prototype.slice.call(root.querySelectorAll("img"));
+    var offen = imgs.filter(function (im) { return !im.complete; }).length;
+    var gestartet = false;
+    var los = function () {
+      if (gestartet) return; gestartet = true;
+      document.body.classList.add("konf-printing");
+      var ende = function () { document.body.classList.remove("konf-printing"); var ps = document.getElementById("konf-page-style"); if (ps) ps.remove(); window.removeEventListener("afterprint", ende); };
+      window.addEventListener("afterprint", ende);
+      setTimeout(function () { window.print(); }, 60);
+    };
+    if (!offen) los();
+    else { imgs.forEach(function (im) { im.addEventListener("load", function () { if (--offen <= 0) los(); }); im.addEventListener("error", function () { if (--offen <= 0) los(); }); }); setTimeout(los, 1500); }
+    return true;
+  };
   function renderPrintArea() {
+    document.body.classList.remove("konf-printing");
+    var psOld = document.getElementById("konf-page-style"); if (psOld) psOld.remove();
     var area = $("#print-area");
     if (!area) return;
     if (!archiveOpenReport) {
